@@ -1,0 +1,158 @@
+{
+  "status": "preliminary",
+  "schema": "A01-layout-v1",
+  "files": {
+    "normal.xls": {
+      "expected": {
+        "visit_number_candidate": "900001",
+        "visit_date": "2025-02-10",
+        "patient": {
+          "surname": "Тестовый",
+          "given_name": "Пациент",
+          "matching_name": "Тестовый Пациент",
+          "sex_source": "муж",
+          "phone": null
+        },
+        "warehouse": null,
+        "counterparty": null,
+        "author": "Демо сотрудник",
+        "comment": "Синтетический пример",
+        "services": [
+          {
+            "name": "Демо консультация",
+            "doctor": "Демо врач",
+            "quantity": "1.00",
+            "unit_price": "1200.00",
+            "amount": "1200.00"
+          }
+        ],
+        "revenue": "1200.00"
+      },
+      "sha256": "79c78a869e29d0a3a8b26dd5614e311919e2857d66dcf381fccd3351839acbfa"
+    },
+    "multiple_services.xls": {
+      "expected": {
+        "visit_number_candidate": "900002",
+        "visit_date": "2025-02-11",
+        "patient": {
+          "surname": "Тестовый",
+          "given_name": "Пациент",
+          "matching_name": "Тестовый Пациент",
+          "sex_source": "муж",
+          "phone": null
+        },
+        "warehouse": null,
+        "counterparty": null,
+        "author": "Демо сотрудник",
+        "comment": "Синтетический пример",
+        "services": [
+          {
+            "name": "Демо консультация",
+            "doctor": "Демо врач",
+            "quantity": "1.00",
+            "unit_price": "1200.00",
+            "amount": "1200.00"
+          },
+          {
+            "name": "Демо процедура",
+            "doctor": "Демо врач",
+            "quantity": "1.00",
+            "unit_price": "800.00",
+            "amount": "720.00"
+          }
+        ],
+        "revenue": "1920.00"
+      },
+      "sha256": "f39f2eba785d46646a0e1fa890050cefac3a099b10ccf3df0111539b905c2b7e"
+    },
+    "empty_optional.xls": {
+      "expected": {
+        "visit_number_candidate": "900003",
+        "visit_date": "2025-02-12",
+        "patient": {
+          "surname": "Тестовый",
+          "given_name": "Пациент",
+          "matching_name": "Тестовый Пациент",
+          "sex_source": "муж",
+          "phone": null
+        },
+        "warehouse": null,
+        "counterparty": null,
+        "author": "Демо сотрудник",
+        "comment": null,
+        "services": [
+          {
+            "name": "Демо консультация",
+            "doctor": "Демо врач",
+            "quantity": "1.00",
+            "unit_price": "1200.00",
+            "amount": "1200.00"
+          }
+        ],
+        "revenue": "1200.00"
+      },
+      "sha256": "40e7a5f83b0ed7441b1b79d0804e7f55e1e7e279fb75717ede56c8878298eb10"
+    },
+    "late_visit.xls": {
+      "expected": {
+        "visit_number_candidate": "900004",
+        "visit_date": "2025-01-05",
+        "patient": {
+          "surname": "Тестовый",
+          "given_name": "Пациент",
+          "matching_name": "Тестовый Пациент",
+          "sex_source": "муж",
+          "phone": null
+        },
+        "warehouse": null,
+        "counterparty": null,
+        "author": "Демо сотрудник",
+        "comment": "Синтетический пример",
+        "services": [
+          {
+            "name": "Демо консультация",
+            "doctor": "Демо врач",
+            "quantity": "1.00",
+            "unit_price": "1200.00",
+            "amount": "1200.00"
+          }
+        ],
+        "revenue": "1200.00"
+      },
+      "sha256": "340bc68cec5747e8690895264c0a2d3244b8c525b36cf6d476974124b54d6cc7"
+    },
+    "exact_duplicate.xls": {
+      "duplicate_of": "normal.xls",
+      "expected": {
+        "visit_number_candidate": "900001",
+        "visit_date": "2025-02-10",
+        "patient": {
+          "surname": "Тестовый",
+          "given_name": "Пациент",
+          "matching_name": "Тестовый Пациент",
+          "sex_source": "муж",
+          "phone": null
+        },
+        "warehouse": null,
+        "counterparty": null,
+        "author": "Демо сотрудник",
+        "comment": "Синтетический пример",
+        "services": [
+          {
+            "name": "Демо консультация",
+            "doctor": "Демо врач",
+            "quantity": "1.00",
+            "unit_price": "1200.00",
+            "amount": "1200.00"
+          }
+        ],
+        "revenue": "1200.00"
+      },
+      "sha256": "79c78a869e29d0a3a8b26dd5614e311919e2857d66dcf381fccd3351839acbfa"
+    },
+    "corrupted.xls": {
+      "error": "XLS_CORRUPT",
+      "sha256": "86f3c3abec949d324e3549e117a3a02487d49c411d38701cd326e2e1e161cfe4"
+    }
+  }
+}
