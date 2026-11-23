@@ -1,0 +1,10 @@
+version: 2
+sources:
+  - name: snapshot
+    schema: "{{ target.schema }}"
+    tables:
+      - name: snapshot_config
+      - name: source_visits
+      - name: source_patients
+      - name: source_visit_services
+      - name: source_service_stages

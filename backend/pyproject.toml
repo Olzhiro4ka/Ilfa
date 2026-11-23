@@ -15,6 +15,9 @@ dependencies = [
 ]
 
 [dependency-groups]
+analytics = [
+    "dbt-postgres>=1.9,<2",
+]
 dev = [
     "pytest",
     "ruff",

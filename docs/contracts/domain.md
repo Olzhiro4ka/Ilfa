@@ -81,3 +81,34 @@ JSON-ссылки на доменные записи. PostgreSQL хранит з
 уникальные потоки Redis. Для запуска задайте `JOBS_TEST_DATABASE_URL`
 (SQLAlchemy с `postgresql+asyncpg`) и `JOBS_TEST_REDIS_URL`, затем вызовите
 `cd backend && uv run --locked pytest -q tests/jobs`.
+
+### Опубликованная аналитика (A04)
+
+`GET /overview`, `GET /segments`, `GET /patients` и `GET /patients/{patient_id}`
+возвращают `snapshot` с UUID `version`, календарной датой `as_of_date` и
+метками UTC `source_captured_at` и `published_at`. Возраст данных определяется
+по `source_captured_at`. До первой публикации обзор и списки пусты, а
+`snapshot` равен `null`. Карточка без пациента в опубликованном срезе отвечает
+404. История визитов в карточке относится к той же версии и имеет свою
+пагинацию `limit` и `offset`. Фильтр списка пациентов принимает `segment_id`.
+
+Для A05 идентификатор `patient_id` совпадает с `patients.id`. Сценарий
+«давно не был после первого визита» использует пересечение `one_time` и
+`long_absent` и сохраняет оба `reason_code` из той же версии. Предпросмотр
+фиксирует UUID среза для чтения аудитории. Обработчик может получить указатель
+через `published_snapshot(connection)` и имя схемы через
+`snapshot_schema(version)`. В `mart_segment_memberships` доступны
+`patient_id`, `segment_id`, `reason_code` и `as_of_date`. Ключ строки внутри
+версии — пара `patient_id` и `segment_id`. Старые опубликованные версии
+остаются доступны. Проверка актуальности перед отправкой использует текущие
+визиты и согласия из продуктовых таблиц.
+
+| segment_id | reason_code | Правило на дату среза |
+|---|---|---|
+| `new` | `FIRST_VISIT_WITHIN_30_DAYS` | Со дня первого визита прошло 0–29 календарных дней |
+| `repeat_high_revenue` | `REPEAT_AND_REVENUE_AT_LEAST_20000` | Два визита или больше, сумма выручки от 20 000 ₽ включительно |
+| `one_time` | `EXACTLY_ONE_VISIT` | Один визит в доступной истории |
+| `long_absent` | `NO_VISIT_FOR_180_DAYS` | Со дня последнего визита прошло 180 календарных дней или больше |
+
+Правила применяются независимо. Пациент может попасть в несколько сегментов,
+поэтому размеры сегментов нельзя складывать для подсчёта уникальных пациентов.
