@@ -1,0 +1,179 @@
+import { expect, test, type Page } from '@playwright/test'
+import { fileURLToPath } from 'node:url'
+import type { Schema } from '../src/api'
+
+const fixture = (name: string) => fileURLToPath(new URL(`../../tests/fixtures/synthetic/${name}`, import.meta.url))
+const batchId = '00000000-0000-4000-8000-000000000001'
+const campaignId = '00000000-0000-4000-8000-000000000002'
+const patientId = '00000000-0000-4000-8000-000000000003'
+const messageId = '00000000-0000-4000-8000-000000000004'
+const moment = '2026-11-24T00:00:00Z'
+const demo = { is_demo: true, provider: 'demo' }
+const template = { id: 'demo', version: 1, allowed_slots: [], text: 'Приглашение на повторный визит', rendered_text: 'Приглашение на повторный визит' }
+
+async function installFixtureApi(page: Page) {
+  let created = false
+  let uploads = 0
+  let finalized = false
+  let statusReads = 0
+  let consent = false
+  let campaign: Schema<'CampaignView'> | undefined
+  await page.route('**/api/v1/**', async route => {
+    const request = route.request()
+    const url = new URL(request.url())
+    const path = url.pathname.replace('/api/v1/', '')
+    const post = request.method() === 'POST'
+    function reply(json: unknown, status = 200) {
+      return route.fulfill({ status, json })
+    }
+    const done = finalized && statusReads > 1
+    const progress: Schema<'Progress'> = {
+      import_id: batchId, origin: 'api', created_at: moment, total: uploads,
+      status: done ? 'completed_with_errors' : finalized ? 'processing' : 'uploading',
+      analytics_state: done ? 'ready' : 'pending',
+      pending: done ? 0 : uploads, imported: done ? 1 : 0, duplicate: done ? 1 : 0,
+      rejected: done ? 1 : 0, needs_review: 0,
+    }
+    if (path === 'imports') {
+      if (post) { created = true; return reply({ import_id: batchId }, 201) }
+      return reply({ items: created ? [progress] : [], total: Number(created), limit: 20, offset: 0 })
+    }
+    if (path === `imports/${batchId}`) { if (finalized) statusReads++; return reply(progress) }
+    if (path === `imports/${batchId}/files`) {
+      if (post) {
+        const payload = request.postDataBuffer()?.toString('latin1') ?? ''
+        uploads += (payload.match(/name="files"; filename="/g) ?? []).length
+        return reply([], 201)
+      }
+      return reply({ total: 3, limit: 20, offset: 0, items: [
+        { file_id: batchId, status: 'imported', reason_code: null },
+        { file_id: campaignId, status: 'duplicate', reason_code: null },
+        { file_id: patientId, status: 'rejected', reason_code: 'XLS_CORRUPT' },
+      ] })
+    }
+    if (path === `imports/${batchId}/finalize`) { finalized = true; return reply({ import_id: batchId }, 202) }
+    if (path === `imports/${batchId}/report`) return reply({ counts: {}, reason_counts: { XLS_CORRUPT: 1 } })
+    if (path === 'patients') return reply({ items: [{ patient_id: patientId }] })
+    if (path === `patients/${patientId}/messaging-consent`) {
+      consent = request.method() === 'PUT' && request.postDataJSON().granted === true
+      return reply({ ...demo, granted: consent })
+    }
+    if (path === 'campaigns') {
+      if (!post) return reply(campaign ? [campaign] : [])
+      campaign = {
+        ...demo, id: campaignId, created_at: moment, status: 'draft', control_percent: 0,
+        window_days: 30, scenario: 'lapsed-first-visit', approved_at: null, approved_by: null,
+        snapshot_version: null, as_of_date: null, started_at: null, window_start: null, template: null,
+      }
+      return reply(campaign, 201)
+    }
+    if (path === `campaigns/${campaignId}`) return reply(campaign)
+    if (campaign && path === `campaigns/${campaignId}/preview`) return reply({
+      ...demo, version: batchId, as_of_date: '2026-11-24', template,
+      assignments: { treatment: Number(consent), control: 0, excluded: 0 },
+      reason_counts: {}, examples: [],
+    } satisfies Schema<'Preview'>)
+    if (campaign && path === `campaigns/${campaignId}/approve`) {
+      campaign = { ...campaign, status: 'approved', approved_at: moment, template }
+      return reply(campaign)
+    }
+    if (campaign && path === `campaigns/${campaignId}/start`) {
+      campaign = { ...campaign, status: 'completed', started_at: moment }
+      return reply(campaign)
+    }
+    if (path === `campaigns/${campaignId}/messages`) return reply({
+      ...demo, items: [{ id: messageId, patient_id: patientId, status: 'delivered', skip_reason: null }],
+    } satisfies Schema<'MessageHistory'>)
+    if (path === `messages/${messageId}/events`) return reply({
+      ...demo, items: [
+        { provider_event_id: 'demo-1', status: 'accepted', occurred_at: moment, received_at: moment },
+        { provider_event_id: 'demo-2', status: 'delivered', occurred_at: moment, received_at: moment },
+      ],
+    } satisfies Schema<'EventHistory'>)
+    if (path === `campaigns/${campaignId}/results`) return reply({
+      ...demo, campaign_id: campaignId, status: 'completed', window_start: '2026-11-24',
+      window_end_exclusive: '2026-12-24', control_enabled: false, difference_pp: null,
+      treatment: { assigned: 1, returned_patients: 0, visits: 0, return_rate_pct: '0.00' },
+      control: { assigned: 0, returned_patients: 0, visits: 0, return_rate_pct: null },
+      accepted: 1, delivered: 1, reach: 1, message_status_counts: { delivered: 1 },
+      excluded_by_reason: {}, skipped_by_reason: {}, metric_label: 'Сценарный отчёт',
+      economics: { basis: 'scenario', label: 'Сценарный результат', margin_per_visit: '0.00', cost: '0.00', scenario_net: '0.00' },
+    } satisfies Schema<'CampaignResults'>)
+    return reply({ error: { code: 'unexpected_test_request' } }, 404)
+  })
+}
+
+const live = Boolean(process.env.ILFA_A10_URL)
+test('импорт XLS, кампания, события сообщения и окно результата', async ({ page }) => {
+  if (!live) await installFixtureApi(page)
+  await page.goto('/#imports')
+  await page.getByLabel('Файлы XLS').setInputFiles([
+    fixture('normal.xls'), fixture('exact_duplicate.xls'), fixture('corrupted.xls'),
+  ])
+  await page.getByRole('button', { name: 'Загрузить и запустить импорт' }).click()
+  const batch = page.getByRole('heading', { name: 'Состояние пачки' }).locator('..')
+  await expect(batch.getByText('Готово', { exact: true })).toBeVisible()
+  const report = page.getByRole('heading', { name: 'Отчёт по файлам' }).locator('..')
+  await expect(report.getByText('Импортирован', { exact: true })).toBeVisible()
+  await expect(report.getByText('Дубликат', { exact: true })).toBeVisible()
+  await expect(report.getByText('Отклонён', { exact: true })).toBeVisible()
+
+  // The isolated synthetic stand starts with a fresh database. Grant demo consent to the imported patient.
+  const patient = await page.evaluate(async () => {
+    const response = await fetch('/api/v1/patients?segment_id=one_time')
+    if (!response.ok) throw new Error(`Patient lookup HTTP ${response.status}`)
+    const data = await response.json()
+    if (data.items.length !== 1) throw new Error('Ожидался один пациент на свежем синтетическом стенде.')
+    const id = data.items[0].patient_id
+    return (await fetch(`/api/v1/patients/${encodeURIComponent(id)}/messaging-consent`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ granted: true }),
+    })).status
+  })
+  expect(patient).toBe(200)
+
+  const campaigns = page.getByRole('link', { name: 'Кампании', exact: true })
+  await campaigns.focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('heading', { name: 'Кампании', exact: true })).toBeFocused()
+  await page.getByRole('button', { name: 'Создать черновик' }).click()
+  await page.getByRole('button', { name: 'Предпросмотр и состав' }).click()
+  await expect(page.getByRole('row', { name: 'Получатели 1' })).toBeVisible()
+  const approve = page.getByRole('button', { name: 'Подтвердить кампанию' })
+  await expect(approve).toBeDisabled()
+  await page.getByRole('checkbox', { name: 'Состав аудитории и шаблон проверены' }).check()
+  await approve.click()
+  await page.getByRole('button', { name: 'Запустить кампанию' }).click()
+  await expect(page.getByRole('heading', { name: 'Сообщения и результаты' })).toBeVisible()
+  await expect(page.getByText('Демо', { exact: true })).toBeVisible()
+  const message = page.getByRole('row').filter({ has: page.getByRole('button', { name: /^События/ }) })
+  await expect(message.getByRole('cell', { name: /^(Принято|Доставлено|Ошибка|Неизвестно)$/ })).toBeVisible()
+  await message.getByRole('button', { name: /^События/ }).click()
+  await expect(page.getByRole('heading', { name: 'История событий' })).toBeVisible()
+  const events = page.getByRole('heading', { name: 'История событий' }).locator('..')
+  await expect(events.getByRole('cell', { name: /^(Принято|Доставлено|Ошибка|Неизвестно)$/ }).first()).toBeVisible()
+  if (!live) {
+    await expect(events.getByRole('cell', { name: 'Принято', exact: true })).toBeVisible()
+    await expect(events.getByRole('cell', { name: 'Доставлено', exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Принято', exact: true }).click()
+    await expect(message).toHaveCount(0)
+  }
+  const result = page.getByRole('heading', { name: 'Результаты кампании' }).locator('..')
+  await expect(result.getByText('Принято провайдером')).toBeVisible()
+  await expect(result.getByText('Доставлено', { exact: true }).first()).toBeVisible()
+  await expect(result.getByText('Конец окна (исключая)')).toBeVisible()
+  await expect(result.getByRole('columnheader', { name: 'Визиты' })).toBeVisible()
+})
+
+test('обзор сохраняет доступные данные при частичной ошибке 403', async ({ page }) => {
+  test.skip(live, 'Проверка синтетического отказа выполняется локально.')
+  await page.route('**/api/v1/overview', route => route.fulfill({
+    json: { snapshot: null }, status: 200,
+  }))
+  await page.route('**/api/v1/segments?*', route => route.fulfill({
+    json: { error: { code: 'forbidden' } }, status: 403, headers: { 'x-request-id': 'demo-request' },
+  }))
+  await page.goto('/')
+  await expect(page.getByText('Срез появится после обработки первого импорта.')).toBeVisible()
+  await expect(page.getByRole('alert')).toContainText('403')
+  await expect(page.getByRole('alert')).toContainText('demo-request')
+})
