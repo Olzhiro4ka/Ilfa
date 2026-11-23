@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.xls
+*.xlsx
+!tests/fixtures/synthetic/*.xls
+!tests/fixtures/synthetic/*.xlsx
+*.bundle
