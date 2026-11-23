@@ -2,7 +2,14 @@
 name = "ilfa"
 version = "0.1.0"
 requires-python = ">=3.12,<3.13"
-dependencies = ["fastapi>=0.115", "uvicorn", "sqlalchemy>=2", "alembic", "asyncpg"]
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn",
+    "sqlalchemy[asyncio]>=2",
+    "alembic",
+    "asyncpg",
+    "redis>=5",
+]
 
 [dependency-groups]
 dev = ["pytest", "ruff", "httpx"]
