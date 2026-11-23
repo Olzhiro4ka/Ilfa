@@ -1,0 +1,268 @@
+import json
+from hashlib import sha256
+from uuid import UUID, uuid4
+
+from fastapi import HTTPException
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection
+
+from app.analytics.refresh import snapshot_schema
+from app.jobs import Job, JobType
+from app.jobs.store import enqueue
+
+from .provider import TRANSITIONS, DemoProvider, Provider, ProviderEvent, Status
+from .templates import active_template
+
+MIN_RECENCY_DAYS = 180
+SCENARIO = "lapsed-first-visit"
+DEMO = {"provider": "demo", "is_demo": True}
+
+
+async def rows(connection: AsyncConnection, sql: str, **params) -> list[dict]:
+    result = await connection.execute(text(sql), params)
+    return [dict(row) for row in result.mappings()]
+
+
+async def campaign(connection: AsyncConnection, campaign_id: UUID, *, lock=False) -> dict:
+    clause = " FOR UPDATE" if lock else ""
+    records = await rows(
+        connection, "SELECT * FROM campaigns WHERE id = :id" + clause, id=campaign_id
+    )
+    if not records:
+        raise HTTPException(404, "Кампания не найдена")
+    return records[0]
+
+
+def describe(record: dict) -> dict:
+    return {**record, **DEMO, "scenario": SCENARIO}
+
+
+async def candidates(connection: AsyncConnection, record: dict) -> tuple[dict, list[dict]]:
+    snapshots = await rows(connection, "SELECT version, as_of_date FROM analytics_snapshot")
+    if not snapshots:
+        raise HTTPException(409, "Срез аналитики ещё не опубликован")
+    snapshot = snapshots[0]
+    schema = snapshot_schema(snapshot["version"])
+    audience = await rows(
+        connection,
+        f"""
+        SELECT f.patient_id,
+               CASE
+                   WHEN f.frequency <> 1 THEN 'NOT_EXACTLY_ONE_VISIT'
+                   WHEN f.recency_days < :days THEN 'FIRST_VISIT_TOO_RECENT'
+                   WHEN NOT coalesce(c.granted, false) THEN 'NO_CONSENT'
+                   ELSE 'LAPSED_AFTER_FIRST_VISIT'
+               END AS reason_code
+        FROM {schema}.mart_patient_features f
+        LEFT JOIN messaging_consents c ON c.patient_id = f.patient_id
+        ORDER BY f.patient_id
+    """,
+        days=MIN_RECENCY_DAYS,
+    )
+    qualified = sorted(
+        (row for row in audience if row["reason_code"] == "LAPSED_AFTER_FIRST_VISIT"),
+        key=lambda row: sha256(record["id"].bytes + row["patient_id"].bytes).digest(),
+    )
+    percent = record["control_percent"]
+    control_size = 0
+    if percent and len(qualified) >= 2:
+        control_size = min(len(qualified) - 1, max(1, (len(qualified) * percent + 50) // 100))
+    control = {row["patient_id"] for row in qualified[:control_size]}
+    for row in audience:
+        if row["reason_code"] != "LAPSED_AFTER_FIRST_VISIT":
+            row["assignment"] = "excluded"
+        else:
+            row["assignment"] = "control" if row["patient_id"] in control else "treatment"
+    return snapshot, audience
+
+
+async def approve(connection: AsyncConnection, record: dict, actor: str) -> dict:
+    if record["approved_at"] is not None:
+        return record
+    if record["status"] != "draft":
+        raise HTTPException(409, "Кампания недоступна для утверждения")
+    snapshot, audience = await candidates(connection, record)
+    template = active_template()
+    if audience:
+        await connection.execute(
+            text("""
+            INSERT INTO campaign_audience (campaign_id, patient_id, assignment, reason_code)
+            VALUES (:campaign_id, :patient_id, :assignment, :reason_code)
+        """),
+            [{**row, "campaign_id": record["id"]} for row in audience],
+        )
+    result = await rows(
+        connection,
+        """
+        UPDATE campaigns SET status = 'approved', snapshot_version = :version,
+            as_of_date = :as_of_date, template = CAST(:template AS jsonb),
+            approved_by = :actor, approved_at = clock_timestamp()
+        WHERE id = :id RETURNING *
+    """,
+        **snapshot,
+        template=json.dumps(template),
+        actor=actor,
+        id=record["id"],
+    )
+    return result[0]
+
+
+async def complete_if_drained(connection: AsyncConnection, campaign_id: UUID) -> None:
+    await connection.execute(
+        text("""
+        UPDATE campaigns SET status = 'completed'
+        WHERE id = :id AND status = 'running'
+          AND NOT EXISTS (
+              SELECT 1 FROM messages WHERE campaign_id = :id AND status = 'queued'
+          )
+    """),
+        {"id": campaign_id},
+    )
+
+
+async def start(connection: AsyncConnection, record: dict) -> dict:
+    campaign_id = record["id"]
+    if record["started_at"] is not None:
+        return record
+    if record["status"] != "approved":
+        raise HTTPException(409, "Сначала утвердите кампанию")
+    await connection.execute(
+        text("""
+        UPDATE campaigns SET status = 'running', started_at = statement_timestamp(),
+            window_start = (statement_timestamp() AT TIME ZONE 'Europe/Moscow')::date
+        WHERE id = :id
+    """),
+        {"id": campaign_id},
+    )
+    recipients = await rows(
+        connection,
+        """
+        SELECT patient_id FROM campaign_audience
+        WHERE campaign_id = :id AND assignment = 'treatment'
+    """,
+        id=campaign_id,
+    )
+    for recipient in recipients:
+        message_id = uuid4()
+        job_id = await enqueue(connection, JobType.MESSAGE_SEND, {"message_id": str(message_id)})
+        await connection.execute(
+            text("""
+            INSERT INTO messages (id, campaign_id, patient_id, job_id)
+            VALUES (:id, :campaign_id, :patient_id, :job_id)
+        """),
+            {"id": message_id, "campaign_id": campaign_id, "job_id": job_id, **recipient},
+        )
+    await complete_if_drained(connection, campaign_id)
+    return await campaign(connection, campaign_id)
+
+
+async def record_event(connection: AsyncConnection, event: ProviderEvent) -> bool:
+    if event.status not in {Status.ACCEPTED, Status.DELIVERED, Status.FAILED, Status.UNKNOWN}:
+        raise HTTPException(422, "Недопустимый статус события")
+    message = await connection.scalar(
+        text("""
+        SELECT status FROM messages WHERE id = :id FOR UPDATE
+    """),
+        {"id": event.message_id},
+    )
+    if message is None or not await connection.scalar(
+        text("""
+        SELECT EXISTS (SELECT 1 FROM demo_submissions WHERE message_id = :id)
+    """),
+        {"id": event.message_id},
+    ):
+        raise HTTPException(404, "Демо-отправка не найдена")
+    inserted = await connection.scalar(
+        text("""
+        INSERT INTO message_provider_events (provider_event_id, message_id, status, occurred_at)
+        VALUES (:provider_event_id, :message_id, :status, :occurred_at)
+        ON CONFLICT (provider_event_id) DO NOTHING
+        RETURNING provider_event_id
+    """),
+        event.model_dump(),
+    )
+    if inserted is None:
+        return False
+    if event.status in TRANSITIONS[Status(message)]:
+        await connection.execute(
+            text("""
+            UPDATE messages SET status = :status WHERE id = :id
+        """),
+            {"status": event.status, "id": event.message_id},
+        )
+    return True
+
+
+async def send(
+    connection: AsyncConnection, message_id: UUID, provider: Provider, *, job_id: UUID
+) -> None:
+    campaign_id = await connection.scalar(
+        text("""
+        SELECT campaign_id FROM messages WHERE id = :id AND job_id = :job_id
+    """),
+        {"id": message_id, "job_id": job_id},
+    )
+    if campaign_id is None:
+        return
+    record = await campaign(connection, campaign_id, lock=True)
+    message = (
+        await rows(
+            connection,
+            """
+        SELECT * FROM messages WHERE id = :id FOR UPDATE
+    """,
+            id=message_id,
+        )
+    )[0]
+    if message["status"] != Status.QUEUED:
+        return
+
+    reason = None
+    patient = {"patient_id": message["patient_id"]}
+    # The consent writer uses the same row lock, including before a consent row exists.
+    await connection.execute(
+        text("SELECT id FROM patients WHERE id = :patient_id FOR UPDATE"), patient
+    )
+    granted = await connection.scalar(
+        text("""
+        SELECT granted FROM messaging_consents WHERE patient_id = :patient_id
+    """),
+        patient,
+    )
+    current = await connection.scalar(
+        text("""
+        SELECT count(*) = 1 AND max(visit_date) <=
+            (statement_timestamp() AT TIME ZONE 'Europe/Moscow')::date - CAST(:days AS integer)
+        FROM visits WHERE patient_id = :patient_id
+    """),
+        {**patient, "days": MIN_RECENCY_DAYS},
+    )
+    if record["status"] != "running":
+        reason = "CAMPAIGN_INACTIVE"
+    elif not granted:
+        reason = "CONSENT_REVOKED"
+    elif not current:
+        reason = "OCCASION_OUTDATED"
+
+    if reason:
+        await connection.execute(
+            text("""
+            UPDATE messages SET status = 'skipped', skip_reason = :reason WHERE id = :id
+        """),
+            {"id": message_id, "reason": reason},
+        )
+    else:
+        for event in await provider.submit(
+            connection, message_id, record["template"]["rendered_text"]
+        ):
+            await record_event(connection, event)
+    await complete_if_drained(connection, campaign_id)
+
+
+def messaging_handlers():
+    provider: Provider = DemoProvider()
+
+    async def handle(connection: AsyncConnection, job: Job) -> None:
+        await send(connection, UUID(job.payload["message_id"]), provider, job_id=job.id)
+
+    return {JobType.MESSAGE_SEND: handle}

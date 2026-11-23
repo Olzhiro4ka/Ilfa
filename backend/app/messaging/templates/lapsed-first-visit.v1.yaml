@@ -1,0 +1,5 @@
+id: lapsed-first-visit
+version: 1
+allowed_slots:
+  - clinic
+text: "Здравствуйте! Это {clinic}. Если вам удобно, вы можете связаться с нами и выбрать время для визита."
