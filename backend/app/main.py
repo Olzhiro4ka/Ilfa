@@ -9,6 +9,9 @@ from starlette.exceptions import HTTPException as StarletteError
 
 from app.core.auth import Role, require_role
 from app.db.database import check_revision
+from app.ingestion.api import router as imports_router
+from app.ingestion.service import ImportErrorResponse
+from app.ingestion.storage import StorageUnavailable
 
 
 class Error(BaseModel):
@@ -79,3 +82,16 @@ def metrics():
 @app.get("/api/v1/session")
 def session(role: Role = Depends(require_role(Role.viewer))) -> dict[str, str]:
     return {"role": role.name}
+
+
+@app.exception_handler(ImportErrorResponse)
+async def import_error(request: Request, exc: ImportErrorResponse):
+    return error(request, exc.status, str(exc), exc.message)
+
+
+@app.exception_handler(StorageUnavailable)
+async def storage_error(request: Request, exc: StorageUnavailable):
+    return error(request, 503, "storage_unavailable", "Хранилище временно недоступно")
+
+
+app.include_router(imports_router, responses={409: {"model": Error}, 413: {"model": Error}})
