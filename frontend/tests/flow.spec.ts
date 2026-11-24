@@ -117,6 +117,15 @@ test('импорт XLS, кампания, события сообщения и �
   await expect(report.getByText('Импортирован', { exact: true })).toBeVisible()
   await expect(report.getByText('Дубликат', { exact: true })).toBeVisible()
   await expect(report.getByText('Отклонён', { exact: true })).toBeVisible()
+  if (live) {
+    const downloaded = await page.evaluate(async () => {
+      const imports = await (await fetch('/api/v1/imports')).json()
+      return (await fetch(`/api/v1/imports/${imports.items[0].import_id}/report`)).json()
+    })
+    expect(downloaded.counts).toMatchObject({ imported: 1, duplicate: 1, rejected: 1 })
+    expect(downloaded.reason_counts).toMatchObject({ XLS_CORRUPT: 1 })
+  }
+
 
   // The isolated synthetic stand starts with a fresh database. Grant demo consent to the imported patient.
   const patient = await page.evaluate(async () => {
@@ -162,6 +171,28 @@ test('импорт XLS, кампания, события сообщения и �
   await expect(result.getByText('Доставлено', { exact: true }).first()).toBeVisible()
   await expect(result.getByText('Конец окна (исключая)')).toBeVisible()
   await expect(result.getByRole('columnheader', { name: 'Визиты' })).toBeVisible()
+  if (live) {
+    const selected = await page.evaluate(async () => (await (await fetch('/api/v1/campaigns')).json())[0].id)
+    const before = await page.evaluate(async id => (await (await fetch(`/api/v1/campaigns/${id}/results`)).json()).treatment, selected)
+    expect(before.visits).toBe(0)
+    await page.getByRole('link', { name: 'Импорт', exact: true }).click()
+    await page.getByLabel('Файлы XLS').setInputFiles(process.env.ILFA_A10_RETURN_XLS!)
+    await page.getByRole('button', { name: 'Загрузить и запустить импорт' }).click()
+    await expect(page.getByRole('heading', { name: 'Состояние пачки' }).locator('..').getByText('Готово', { exact: true })).toBeVisible()
+    await expect.poll(async () => page.evaluate(async id =>
+      (await (await fetch(`/api/v1/campaigns/${id}/results`)).json()).treatment.visits, selected),
+      { timeout: 70000 }).toBe(1)
+    await page.getByRole('link', { name: 'Сообщения и результаты', exact: true }).click()
+    const updated = page.getByRole('heading', { name: 'Результаты кампании' }).locator('..')
+    await expect(updated.getByRole('row', { name: 'Получатели 1 1 1 100.00' })).toBeVisible()
+    await test.info().attach('campaign-results-after-return', {
+      body: await page.screenshot({ fullPage: true }), contentType: 'image/png',
+    })
+    await page.reload()
+    const after = await page.evaluate(async id => (await (await fetch(`/api/v1/campaigns/${id}/results`)).json()).treatment, selected)
+    expect(after.returned_patients).toBe(1)
+  }
+
 })
 
 test('обзор сохраняет доступные данные при частичной ошибке 403', async ({ page }) => {

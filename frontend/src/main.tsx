@@ -50,6 +50,7 @@ function App() {
       <nav aria-label="Разделы кабинета">{navigation.map(({ key, icon }) => <a key={key} href={`#${key}`} aria-current={section === key ? 'page' : undefined}>
         <span className="nav-icon" aria-hidden="true">{icon}</span>{sections[key]}
       </a>)}</nav>
+      <p className="local-notice">Локальный вход: operator<br />Синтетическое демо · доставка без реальных сообщений</p>
     </aside>
     <main id="content">
       <header><h1 ref={heading} tabIndex={-1}>{sections[section]}</h1></header>

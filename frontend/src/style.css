@@ -89,3 +89,5 @@ td { font-size: .95rem; overflow-wrap: anywhere; }
 @media (max-width: 600px) {
   .columns, .metrics { grid-template-columns: minmax(0, 1fr); }
 }
+
+.local-notice { margin: 2rem .6rem 0; font-size: .78rem; line-height: 1.6; color: #c5ded7; }

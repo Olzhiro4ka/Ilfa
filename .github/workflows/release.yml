@@ -1,27 +1,13 @@
-name: Release demo
+name: Publish images manually
 on:
-  push:
-    branches: [main]
-    tags: ['v*']
   workflow_dispatch:
-    inputs:
-      commit:
-        description: 'Source commit SHA (40 hex, ancestor of main)'
-        required: true
-      backend:
-        description: 'Previously published ghcr.io/.../backend@sha256:...'
-        required: true
-      frontend:
-        description: 'Previously published ghcr.io/.../frontend@sha256:...'
-        required: true
 permissions:
   contents: read
 jobs:
   checks:
-    if: github.event_name == 'push'
     uses: ./.github/workflows/ci.yml
   publish:
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    if: github.ref == 'refs/heads/main'
     needs: checks
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -79,65 +65,3 @@ jobs:
           BACKEND: ${{ steps.names.outputs.backend }}@${{ steps.backend.outputs.digest }}
           FRONTEND: ${{ steps.names.outputs.frontend }}@${{ steps.frontend.outputs.digest }}
         run: printf 'Commit %s\n\nBackend %s\n\nFrontend %s\n' "$GITHUB_SHA" "$BACKEND" "$FRONTEND" >> "$GITHUB_STEP_SUMMARY"
-  deploy:
-    permissions:
-      contents: read
-      actions: read
-    needs: [checks, publish]
-    if: >-
-      always() && github.ref == 'refs/heads/main' &&
-      ((github.event_name == 'push' && needs.checks.result == 'success' && needs.publish.result == 'success') ||
-       github.event_name == 'workflow_dispatch')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    environment:
-      name: demo
-      url: ${{ vars.DEMO_URL }}
-    concurrency:
-      group: demo-deployment
-      cancel-in-progress: false
-    steps:
-      - name: Deploy through restricted SSH command
-        env:
-          SSH_KEY: ${{ secrets.DEMO_SSH_KEY }}
-          KNOWN_HOSTS: ${{ secrets.DEMO_KNOWN_HOSTS }}
-          SSH_HOST: ${{ secrets.DEMO_SSH_HOST }}
-          SSH_USER: ${{ secrets.DEMO_SSH_USER }}
-          DEMO_URL: ${{ vars.DEMO_URL }}
-          COMMIT: ${{ inputs.commit || github.sha }}
-          BACKEND: ${{ inputs.backend || needs.publish.outputs.backend }}
-          FRONTEND: ${{ inputs.frontend || needs.publish.outputs.frontend }}
-          REPOSITORY: ${{ github.repository }}
-          GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event_name }}
-        run: |
-          set -euo pipefail
-          [[ $COMMIT =~ ^[0-9a-f]{40}$ ]]
-          repo="${REPOSITORY,,}"
-          for pair in "backend:$BACKEND" "frontend:$FRONTEND"; do
-            kind=${pair%%:*}
-            image=${pair#*:}
-            [[ $image == "ghcr.io/$repo/$kind@sha256:"* ]]
-            digest=${image##*@sha256:}
-            [[ $digest =~ ^[0-9a-f]{64}$ ]]
-          done
-          # Manual redeploy must use the exact pair recorded by a green publishing run.
-          if [[ $EVENT == workflow_dispatch ]]; then
-            green=$(gh api "repos/$REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$COMMIT&event=push&status=success" --jq '.workflow_runs | length')
-            test "$green" -gt 0
-          fi
-          # The installed node script also verifies SHA tags, digests and revision labels.
-          [[ $SSH_HOST =~ ^[A-Za-z0-9.-]+$ ]]
-          [[ $SSH_USER =~ ^[a-z_][a-z0-9_-]*$ ]]
-          [[ $DEMO_URL == https://* ]]
-          test -n "$SSH_KEY" && test -n "$KNOWN_HOSTS"
-          install -d -m 700 "$HOME/.ssh"
-          umask 077
-          printf '%s\n' "$SSH_KEY" > "$HOME/.ssh/demo-key"
-          printf '%s\n' "$KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
-          trap 'rm -f "$HOME/.ssh/demo-key" "$HOME/.ssh/known_hosts"' EXIT
-          ssh -i "$HOME/.ssh/demo-key" -o BatchMode=yes -o StrictHostKeyChecking=yes \
-            -o IdentitiesOnly=yes -o ConnectTimeout=20 "$SSH_USER@$SSH_HOST" \
-            "deploy $COMMIT $BACKEND $FRONTEND"
-          printf 'Demo: %s\n\nSource commit: %s\n\nBackend: %s\n\nFrontend: %s\n\nHTTP smoke passed.\n' \
-            "$DEMO_URL" "$COMMIT" "$BACKEND" "$FRONTEND" >> "$GITHUB_STEP_SUMMARY"
