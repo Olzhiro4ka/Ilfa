@@ -109,6 +109,7 @@ API Pod проверяет другое свойство, переключени
 helm lint infra/helm/ilfa --set observability.enabled=true
 helm template ilfa infra/helm/ilfa --set observability.enabled=true > /tmp/ilfa.yaml
 kubeconform -strict -summary -kubernetes-version 1.34.5 /tmp/ilfa.yaml
+uv run --project backend --locked python infra/bootstrap/check-manifests.py /tmp/ilfa.yaml
 infra/bootstrap/check-replicas.sh ilfa http://localhost:8080
 ```
 

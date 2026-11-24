@@ -1,7 +1,7 @@
 {{- $root := . }}
 {{- $postgres := dict "image" "postgres:16.13-bookworm" "port" 5432 "path" "/var/lib/postgresql/data" "size" .Values.postgresSize "probe" (list "pg_isready" "-U" "ilfa" "-d" "ilfa") }}
 {{- $redis := dict "image" "redis:7.4.8-alpine" "port" 6379 "path" "/data" "size" .Values.redisSize "probe" (list "redis-cli" "ping") }}
-{{- $s3 := dict "image" "chrislusf/seaweedfs:4.55" "port" 8333 "path" "/data" "size" .Values.s3Size "probe" (list "curl" "-fsS" "http://localhost:9000/minio/health/ready") }}
+{{- $s3 := dict "image" "chrislusf/seaweedfs:4.55" "port" 8333 "path" "/data" "size" .Values.s3Size "probe" (list "nc" "-z" "127.0.0.1" "8333") }}
 {{- range $name, $config := dict "postgres" $postgres "redis" $redis "s3" $s3 }}
 ---
 apiVersion: v1
