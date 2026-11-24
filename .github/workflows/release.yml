@@ -80,6 +80,9 @@ jobs:
           FRONTEND: ${{ steps.names.outputs.frontend }}@${{ steps.frontend.outputs.digest }}
         run: printf 'Commit `%s`\n\nBackend `%s`\n\nFrontend `%s`\n' "$GITHUB_SHA" "$BACKEND" "$FRONTEND" >> "$GITHUB_STEP_SUMMARY"
   deploy:
+    permissions:
+      contents: read
+      actions: read
     needs: [checks, publish]
     if: >-
       always() && github.ref == 'refs/heads/main' &&
