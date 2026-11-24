@@ -89,6 +89,8 @@ jobs:
           uv run --locked --group analytics pytest -q
       - name: Real Compose PostgreSQL Redis S3 dbt and HTTP smoke
         run: |
+          # Compose must use its generated container-network URL, not the host test DB.
+          unset DATABASE_URL
           infra/bootstrap/local-env.sh /tmp/ilfa-ci.env
           docker compose --env-file /tmp/ilfa-ci.env -p ilfa-ci up -d --build --wait --wait-timeout 240
           uv run --project backend --locked python infra/bootstrap/compose-smoke.py --env-file /tmp/ilfa-ci.env --project ilfa-ci
