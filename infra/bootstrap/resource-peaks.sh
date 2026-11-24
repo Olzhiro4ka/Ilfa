@@ -12,8 +12,11 @@ while ((SECONDS < deadline)); do
     mapfile_compat=()
     while IFS= read -r id; do mapfile_compat+=("$id"); done <<< "$ids"
     stamp=$(date +%s)
-    docker stats --no-stream --format '{{.Name}},{{.CPUPerc}},{{.MemUsage}}' "${mapfile_compat[@]}" |
-      awk -v stamp="$stamp" -F ',| / ' 'NF == 4 {print stamp "," $1 "," $2 "," $3 "," $4}'
+    if ! docker stats --no-stream --format '{{.Name}},{{.CPUPerc}},{{.MemUsage}}' "${mapfile_compat[@]}" 2>/dev/null |
+      awk -v stamp="$stamp" -F ',| / ' 'NF == 4 {print stamp "," $1 "," $2 "," $3 "," $4}'; then
+      # A container can disappear between listing it and collecting stats.
+      sleep 1
+    fi
   else
     sleep 1
   fi

@@ -16,7 +16,9 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--env-file", required=True)
 parser.add_argument("--project", required=True)
 parser.add_argument("--origin", default="http://localhost:8080")
-parser.add_argument("--recovery", action="store_true")
+mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--recovery", action="store_true")
+mode.add_argument("--full-upload", action="store_true")
 args = parser.parse_args()
 compose = ["docker", "compose", "--env-file", args.env_file, "-p", args.project]
 
@@ -71,7 +73,7 @@ def eventually(check, timeout=180):
     raise TimeoutError("Integration check timed out")
 
 
-def accept_import():
+def accept_import(files):
     assert request(
         "/api/v1/session",
         headers={"Authorization": "Bearer bogus", "X-Ilfa-Role": "admin"},
@@ -80,12 +82,12 @@ def accept_import():
     path = f"/api/v1/imports/{batch_id}"
     boundary = uuid4().hex
     body = bytearray()
-    for name in ("normal.xls", "exact_duplicate.xls", "corrupted.xls"):
+    for name, content in files:
         body.extend(
             f'--{boundary}\r\nContent-Disposition: form-data; name="files"; '
             f'filename="{name}"\r\nContent-Type: application/vnd.ms-excel\r\n\r\n'.encode()
         )
-        body.extend((FIXTURES / name).read_bytes())
+        body.extend(content)
         body.extend(b"\r\n")
     body.extend(f"--{boundary}--\r\n".encode())
     request(
@@ -254,27 +256,55 @@ def restore_database(batch_id):
     print("PostgreSQL backup restored to a separate instance")
 
 
-assert sql("SELECT count(*) FROM imports") == "0", "Use a fresh synthetic database"
-if args.recovery:
-    run(compose + ["stop", "worker"], stdout=subprocess.DEVNULL)
-try:
-    batch, path = accept_import()
-    if args.recovery:
-        crash_and_recover(batch)
+def check_full_upload():
+    size = 8 * 1024 * 1024
+    content = (FIXTURES / "normal.xls").read_bytes().ljust(size - 16, b"\0") + uuid4().bytes
+    _, path = accept_import((f"synthetic-{index}.xls", content) for index in range(8))
 
     def completed():
         progress = request(path)
-        return progress if progress["status"] == "completed_with_errors" else None
+        if progress["status"] not in {"completed", "completed_with_errors"}:
+            return None
+        return progress
 
     progress = eventually(completed)
-    assert (progress["imported"], progress["duplicate"], progress["rejected"]) == (
-        1,
-        1,
-        1,
-    )
+    assert progress["total"] == 8 and progress["pending"] == 0
+    assert progress["imported"] + progress["duplicate"] + progress["needs_review"] == 8
     eventually(lambda: request(path)["analytics_state"] == "ready")
-    print("Compose smoke verified: auth, XLS, PostgreSQL, S3, Redis and dbt")
-    restore_database(batch)
-finally:
+    print("Full upload verified: eight XLS files, 64 MiB of synthetic content")
+
+
+def check_smoke():
+    assert sql("SELECT count(*) FROM imports") == "0", "Use a fresh synthetic database"
     if args.recovery:
-        run(compose + ["start", "worker"], stdout=subprocess.DEVNULL)
+        run(compose + ["stop", "worker"], stdout=subprocess.DEVNULL)
+    try:
+        names = ("normal.xls", "exact_duplicate.xls", "corrupted.xls")
+        batch, path = accept_import(
+            (name, (FIXTURES / name).read_bytes()) for name in names
+        )
+        if args.recovery:
+            crash_and_recover(batch)
+
+        def completed():
+            progress = request(path)
+            return progress if progress["status"] == "completed_with_errors" else None
+
+        progress = eventually(completed)
+        assert (progress["imported"], progress["duplicate"], progress["rejected"]) == (
+            1,
+            1,
+            1,
+        )
+        eventually(lambda: request(path)["analytics_state"] == "ready")
+        print("Compose smoke verified: auth, XLS, PostgreSQL, S3, Redis and dbt")
+        restore_database(batch)
+    finally:
+        if args.recovery:
+            run(compose + ["start", "worker"], stdout=subprocess.DEVNULL)
+
+
+if args.full_upload:
+    check_full_upload()
+else:
+    check_smoke()

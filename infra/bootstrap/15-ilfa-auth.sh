@@ -7,6 +7,8 @@ case "${ILFA_AUTH_MODE:-}" in
   external)
     : "${ILFA_AUTH_HOST:?external authentication host required}"
     case "$ILFA_AUTH_HOST" in *[!a-zA-Z0-9.-]*) exit 64 ;; esac
+    # These literals are Nginx directives with Nginx variables.
+    # shellcheck disable=SC2016,SC2089
     ILFA_AUTH_LOCATION='proxy_pass https://'"$ILFA_AUTH_HOST"'/verify;
       proxy_ssl_server_name on;
       proxy_ssl_verify on;
@@ -18,6 +20,7 @@ case "${ILFA_AUTH_MODE:-}" in
       proxy_set_header X-Ilfa-User "";
       proxy_set_header X-Original-URI $request_uri;
       proxy_set_header X-Original-Method $request_method;'
+    # shellcheck disable=SC2016
     ILFA_ROLE_DIRECTIVE='auth_request_set $staff_role $upstream_http_x_ilfa_role;
       auth_request_set $staff_user $upstream_http_x_ilfa_user;
       proxy_set_header X-Ilfa-Role $staff_role;
@@ -28,4 +31,6 @@ esac
 # Reject values unsafe to interpolate into nginx configuration.
 case "${ILFA_PROXY_TOKEN:-}" in ''|*[!a-zA-Z0-9_-]*) exit 64 ;; esac
 [ "${#ILFA_PROXY_TOKEN}" -ge 32 ] || exit 64
+# Nginx's entrypoint substitutes these values into the configuration template.
+# shellcheck disable=SC2090
 export ILFA_AUTH_LOCATION ILFA_ROLE_DIRECTIVE

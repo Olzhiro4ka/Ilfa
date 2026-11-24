@@ -26,6 +26,9 @@ for ((sample=0; sample<15; sample++)); do
 done
 "${k[@]}" rollout status deployment/api --timeout=180s
 endpoints=$(ready_endpoints)
-! grep -Fxq "$victim" <<< "$endpoints"
+if grep -Fxq "$victim" <<< "$endpoints"; then
+  echo "Deleted API pod is still in ready endpoints" >&2
+  exit 1
+fi
 [[ $(wc -l <<< "$endpoints") -eq 2 ]]
 "${k[@]}" get pods -l ilfa-component=api -o wide
