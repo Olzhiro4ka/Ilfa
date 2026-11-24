@@ -35,7 +35,6 @@ jobs:
       - name: Install pinned validators
         run: |
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
-          go install helm.sh/helm/v3/cmd/helm@v3.17.3
           go install github.com/zricethezav/gitleaks/v8@v8.24.3
       - name: Secret scan (no values in Actions logs)
         env:
@@ -47,12 +46,9 @@ jobs:
             exit 1
           fi
           rm -f /tmp/secret-scan.log
-      - name: Workflow and chart validation
-        run: |
-          "$(go env GOPATH)/bin/actionlint"
-          "$(go env GOPATH)/bin/helm" lint infra/helm/ilfa --set observability.enabled=true
-          "$(go env GOPATH)/bin/helm" template ilfa infra/helm/ilfa --set observability.enabled=true > /tmp/ilfa.yaml
-          uv run --project backend --locked python infra/bootstrap/check-manifests.py /tmp/ilfa.yaml
+      - name: Workflow validation
+        run: '"$(go env GOPATH)/bin/actionlint"'
+      # Helm validation is deferred with the K3s path (ADR 0003).
   services:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -87,27 +83,43 @@ jobs:
           make migrate
           cd backend
           uv run --locked --group analytics pytest -q
-      - name: Real Compose PostgreSQL Redis S3 dbt and HTTP smoke
-        run: |
-          # Compose must use its generated container-network URL, not the host test DB.
-          unset DATABASE_URL
-          infra/bootstrap/local-env.sh /tmp/ilfa-ci.env
-          docker compose --env-file /tmp/ilfa-ci.env -p ilfa-ci up -d --build --wait --wait-timeout 240
-          uv run --project backend --locked python infra/bootstrap/compose-smoke.py --env-file /tmp/ilfa-ci.env --project ilfa-ci
-          make smoke
-      - name: Dispose synthetic stack
+  local-a10:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - run: cd frontend && npm ci && npx playwright install --with-deps chromium
+      - run: make smoke
+      - name: Safe synthetic reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: local-a10-reports
+          path: |
+            artifacts/*.json
+            frontend/playwright-report/
+          if-no-files-found: ignore
+      - name: Clean only this runner's A10 projects
         if: always()
         run: |
-          if test -f /tmp/ilfa-ci.env; then
-            docker compose --env-file /tmp/ilfa-ci.env -p ilfa-ci down -v --remove-orphans
-            rm -f /tmp/ilfa-ci.env
-          fi
+          # local.py uses finally; this covers runner cancellation too.
+          for project in $(docker compose ls --all --format json | python3 -c 'import json,sys; print(" ".join(p["Name"] for p in json.load(sys.stdin) if p["Name"].startswith("ilfa-a10-")))'); do
+            docker ps -aq --filter "label=com.docker.compose.project=$project" | xargs -r docker rm -fv
+            docker volume ls -q --filter "label=com.docker.compose.project=$project" | xargs -r docker volume rm
+            docker network ls -q --filter "label=com.docker.compose.project=$project" | xargs -r docker network rm
+          done
   required:
     if: always()
-    needs: [fast, services]
+    needs: [fast, services, local-a10]
     runs-on: ubuntu-24.04
     steps:
       - env:
           FAST: ${{ needs.fast.result }}
           SERVICES: ${{ needs.services.result }}
-        run: test "$FAST" = success && test "$SERVICES" = success
+          A10: ${{ needs.local-a10.result }}
+        run: test "$FAST" = success && test "$SERVICES" = success && test "$A10" = success

@@ -14,10 +14,10 @@ LABELS = ['№', 'Дата визита', 'Склад', 'Фамилия', 'Им�
 HEADERS = ['Наименование', 'Врач', 'Количество', 'Цена', 'Сумма']
 
 
-def create(filename, number, date, services, comment='Синтетический пример'):
+def create(filename, number, date, services, comment='Синтетический пример', surname='Тестовый'):
     book = xlwt.Workbook()
     sheet = book.add_sheet('Карточка')
-    values = [number, date, '', 'Тестовый', 'Пациент', 'муж', '', 'Демо сотрудник', comment]
+    values = [number, date, '', surname, 'Пациент', 'муж', '', 'Демо сотрудник', comment]
     for row, label in enumerate(LABELS):
         if label:
             sheet.write(row, 0, label)

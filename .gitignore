@@ -12,3 +12,7 @@ __pycache__/
 *.bundle
 anonymized.so3ZPd/
 vps/
+.demo/
+artifacts/
+frontend/test-results/
+frontend/playwright-report/
