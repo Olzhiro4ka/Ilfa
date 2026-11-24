@@ -1,25 +1,113 @@
-name: Foundation
-on: [push, pull_request]
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_call:
 permissions:
   contents: read
 jobs:
-  check:
-    runs-on: ubuntu-latest
+  fast:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@6b9c6063abd6010835644d4c2e1bef4cf5cd0fca # v6.0.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - run: uv python install 3.12
+      - run: make check
+      - run: cd backend && uv run --locked pytest -q tests/test_foundation.py
+      - run: cd frontend && npm ci && npm run lint && npm run typecheck && npm run build
+      - name: Verify generated frontend contract
+        run: cd frontend && npm run generate && git diff --exit-code -- src/contract.d.ts
+      - name: Committed data and key policy (all reachable commits)
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: bash scripts/deploy-demo.sh audit "${PR_HEAD:-HEAD}"
+      - name: Deployment regression tests
+        run: bash scripts/deploy-demo.sh self-test
+      - name: Install pinned validators
+        run: |
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
+          go install helm.sh/helm/v3/cmd/helm@v3.17.3
+          go install github.com/zricethezav/gitleaks/v8@v8.24.3
+      - name: Secret scan (no values in Actions logs)
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if ! "$(go env GOPATH)/bin/gitleaks" git --redact --no-banner --log-opts="${PR_HEAD:-HEAD}" > /tmp/secret-scan.log 2>&1; then
+            rm -f /tmp/secret-scan.log
+            echo 'Secret scan failed. Inspect the history privately with gitleaks.'
+            exit 1
+          fi
+          rm -f /tmp/secret-scan.log
+      - name: Workflow and chart validation
+        run: |
+          "$(go env GOPATH)/bin/actionlint"
+          "$(go env GOPATH)/bin/helm" lint infra/helm/ilfa --set observability.enabled=true
+          "$(go env GOPATH)/bin/helm" template ilfa infra/helm/ilfa --set observability.enabled=true > /tmp/ilfa.yaml
+          uv run --project backend --locked python infra/bootstrap/check-manifests.py /tmp/ilfa.yaml
+  services:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
     services:
       postgres:
-        image: postgres:17
+        image: postgres:16.13-bookworm
         env:
           POSTGRES_DB: ilfa
-          POSTGRES_PASSWORD: example
-        ports: ["5432:5432"]
-        options: --health-cmd pg_isready --health-interval 5s --health-timeout 3s --health-retries 10
+          POSTGRES_PASSWORD: synthetic-ci
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 3s --health-retries 20
+      redis:
+        image: redis:7.4.8-alpine
+        ports: ['6379:6379']
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 20
     env:
-      DATABASE_URL: postgresql+asyncpg://postgres:example@localhost:5432/ilfa
+      DATABASE_URL: postgresql+asyncpg://postgres:synthetic-ci@localhost:5432/ilfa
+      JOBS_TEST_DATABASE_URL: postgresql+asyncpg://postgres:synthetic-ci@localhost:5432/ilfa
+      INGESTION_TEST_DATABASE_URL: postgresql+asyncpg://postgres:synthetic-ci@localhost:5432/ilfa
+      ANALYTICS_TEST_DATABASE_URL: postgresql+asyncpg://postgres:synthetic-ci@localhost:5432/ilfa
+      MESSAGING_TEST_DATABASE_URL: postgresql+asyncpg://postgres:synthetic-ci@localhost:5432/ilfa
+      JOBS_TEST_REDIS_URL: redis://localhost:6379/0
+      MESSAGING_TEST_REDIS_URL: redis://localhost:6379/0
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@6b9c6063abd6010835644d4c2e1bef4cf5cd0fca # v6.0.1
       - run: uv python install 3.12
-      - run: make check test migrate smoke
-      - name: Verify migrated database through API
-        working-directory: backend
-        run: uv run --locked python -c 'from fastapi.testclient import TestClient; from app.main import app; assert TestClient(app).get("/health/ready").status_code == 200'
+      - name: Clean database migrations and integration (includes dbt build)
+        run: |
+          make migrate
+          cd backend
+          uv run --locked --group analytics pytest -q
+      - name: Real Compose PostgreSQL Redis S3 dbt and HTTP smoke
+        run: |
+          # Compose must use its generated container-network URL, not the host test DB.
+          unset DATABASE_URL
+          infra/bootstrap/local-env.sh /tmp/ilfa-ci.env
+          docker compose --env-file /tmp/ilfa-ci.env -p ilfa-ci up -d --build --wait --wait-timeout 240
+          uv run --project backend --locked python infra/bootstrap/compose-smoke.py --env-file /tmp/ilfa-ci.env --project ilfa-ci
+          make smoke
+      - name: Dispose synthetic stack
+        if: always()
+        run: |
+          if test -f /tmp/ilfa-ci.env; then
+            docker compose --env-file /tmp/ilfa-ci.env -p ilfa-ci down -v --remove-orphans
+            rm -f /tmp/ilfa-ci.env
+          fi
+  required:
+    if: always()
+    needs: [fast, services]
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          FAST: ${{ needs.fast.result }}
+          SERVICES: ${{ needs.services.result }}
+        run: test "$FAST" = success && test "$SERVICES" = success
