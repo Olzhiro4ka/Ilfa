@@ -94,19 +94,19 @@ def main():
         ) from None
     STATE.mkdir(mode=0o700, exist_ok=True)
     STATE.chmod(0o700)
-    lock = (STATE / "lifecycle.lock").open("a")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        raise RuntimeError(
-            "Another demo command is running; wait for it to finish and retry."
-        ) from None
-
+    if action in {"start", "stop", "reset"}:
+        lock = (STATE / "lifecycle.lock").open("a")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError(
+                "Another demo lifecycle command is running; wait and retry."
+            ) from None
     path = STATE / "runtime.env"
     project_file = STATE / "project"
-    if not project_file.exists():
+    if not project_file.exists() and action != "check":
         project_file.write_text("ilfa-local-" + secrets.token_hex(4))
-    project = project_file.read_text().strip()
+    project = project_file.read_text().strip() if action != "check" else "ilfa-local-check"
     if not project.startswith("ilfa-local-") or not project[11:].isalnum():
         raise RuntimeError("Invalid local project marker; refusing to operate.")
     if action == "check":
@@ -142,7 +142,17 @@ def main():
                 generated = Path(directory) / "fixtures"
                 generated.mkdir()
                 image = run(
-                    command + ["images", "-q", "api"], env=env, capture_output=True, text=True
+                    [
+                        "docker",
+                        "inspect",
+                        "--format",
+                        "{{.Image}}",
+                        run(
+                            command + ["ps", "-q", "api"], capture_output=True, text=True
+                        ).stdout.strip(),
+                    ],
+                    capture_output=True,
+                    text=True,
                 ).stdout.strip()
                 run(
                     [
@@ -209,13 +219,8 @@ def main():
     command, env = compose(path, project)
     if action == "start":
         up(path, project)
-        from urllib.request import urlopen
-
-        with urlopen(
-            values(path)["ILFA_PUBLIC_ORIGIN"] + "/api/v1/imports", timeout=10
-        ) as response:
-            empty = json.load(response)["total"] == 0
-        if empty:
+        seed_marker = STATE / "seed.complete"
+        if not seed_marker.exists():
             run(
                 [
                     sys.executable,
@@ -230,6 +235,7 @@ def main():
                 ],
                 env=env,
             )
+            seed_marker.touch(mode=0o600)
         print("Demo ready: " + values(path)["ILFA_PUBLIC_ORIGIN"])
     elif action == "status":
         run(command + ["ps", "-a"], env=env)
@@ -242,6 +248,7 @@ def main():
         run(command + ["down", "-v", "--remove-orphans"], env=env)
         path.unlink()
         project_file.unlink()
+        (STATE / "seed.complete").unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

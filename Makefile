@@ -2,6 +2,7 @@ UV = cd backend && uv run --locked
 .PHONY: check test smoke migrate serve openapi
 check:
 	$(UV) ruff check .
+	$(UV) ruff check ../scripts/demo ../infra/bootstrap/compose-smoke.py
 	$(UV) python -m app.core.openapi --check
 	$(UV) python -c 'from app.db.database import migration_head; assert migration_head()'
 test:

@@ -318,7 +318,15 @@ def json_request(path, body=None, method="POST"):
 def campaign_flow():
     with tempfile.TemporaryDirectory(prefix="ilfa-synthetic-") as directory:
         image = run(
-            compose + ["images", "-q", "api"], capture_output=True, text=True
+            [
+                "docker",
+                "inspect",
+                "--format",
+                "{{.Image}}",
+                run(compose + ["ps", "-q", "api"], capture_output=True, text=True).stdout.strip(),
+            ],
+            capture_output=True,
+            text=True,
         ).stdout.strip()
         run(
             [
@@ -519,10 +527,30 @@ def check_smoke():
             run(compose + ["start", "worker"], stdout=subprocess.DEVNULL)
 
 
+def seed_view():
+    if request("/api/v1/imports")["total"] == 0:
+        check_smoke()
+    if request("/api/v1/campaigns"):
+        return
+    patients = request("/api/v1/patients?segment_id=long_absent")["items"]
+    assert patients, "Seed requires a published synthetic segment"
+    patient = patients[0]["patient_id"]
+    json_request(f"/api/v1/patients/{patient}/messaging-consent", {"granted": True}, "PUT")
+    campaign = json_request("/api/v1/campaigns", {"control_percent": 0, "window_days": 30})
+    path = f"/api/v1/campaigns/{campaign['id']}"
+    assert json_request(path + "/preview")["assignments"]["treatment"] >= 1
+    json_request(path + "/approve")
+    json_request(path + "/start")
+    eventually(lambda: request(path)["status"] == "completed")
+    print("Quick-view synthetic import, snapshot and demo campaign prepared")
+
+
 started = time.monotonic()
 sampler = threading.Thread(target=sample_memory, daemon=True)
 sampler.start()
-if args.full_upload:
+if args.seed:
+    seed_view()
+elif args.full_upload:
     check_full_upload()
 else:
     check_smoke()
@@ -540,7 +568,9 @@ report = {
     ),
     "sampled_peak_container_bytes": peak_bytes,
     "memory_sample_interval_seconds": "2 + docker stats overhead",
-    "synthetic_files": 8 if args.full_upload else (3 if args.seed else 28),
+    "synthetic_files": 8
+    if args.full_upload
+    else ((3 if import_durations else 0) if args.seed else 28),
     "load_acceptance_8652_files": False,
     "limitations": "Sequential small synthetic API requests, recovery included; sampled memory can miss short peaks; no concurrency or load acceptance.",
 }
