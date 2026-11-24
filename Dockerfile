@@ -8,7 +8,9 @@ RUN uv sync --locked --no-dev --group analytics && \
 COPY --from=backend_src app ./app
 COPY --from=backend_src migrations ./migrations
 COPY --from=backend_src alembic.ini ./
-COPY --from=analytics_src dbt /srv/ilfa/analytics/dbt
+COPY --from=analytics_src dbt/dbt_project.yml dbt/profiles.yml /srv/ilfa/analytics/dbt/
+COPY --from=analytics_src dbt/models /srv/ilfa/analytics/dbt/models
+COPY --from=analytics_src dbt/tests /srv/ilfa/analytics/dbt/tests
 COPY --from=monitoring_src telemetry.py ./
 COPY backend-entrypoint.sh /usr/local/bin/ilfa
 ENV PATH="/srv/ilfa/backend/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
