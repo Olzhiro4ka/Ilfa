@@ -78,7 +78,7 @@ jobs:
         env:
           BACKEND: ${{ steps.names.outputs.backend }}@${{ steps.backend.outputs.digest }}
           FRONTEND: ${{ steps.names.outputs.frontend }}@${{ steps.frontend.outputs.digest }}
-        run: printf 'Commit `%s`\n\nBackend `%s`\n\nFrontend `%s`\n' "$GITHUB_SHA" "$BACKEND" "$FRONTEND" >> "$GITHUB_STEP_SUMMARY"
+        run: printf 'Commit %s\n\nBackend %s\n\nFrontend %s\n' "$GITHUB_SHA" "$BACKEND" "$FRONTEND" >> "$GITHUB_STEP_SUMMARY"
   deploy:
     permissions:
       contents: read
@@ -139,5 +139,5 @@ jobs:
           ssh -i "$HOME/.ssh/demo-key" -o BatchMode=yes -o StrictHostKeyChecking=yes \
             -o IdentitiesOnly=yes -o ConnectTimeout=20 "$SSH_USER@$SSH_HOST" \
             "deploy $COMMIT $BACKEND $FRONTEND"
-          printf 'Demo: %s\n\nSource commit: `%s`\n\nBackend: `%s`\n\nFrontend: `%s`\n\nHTTP smoke passed.\n' \
+          printf 'Demo: %s\n\nSource commit: %s\n\nBackend: %s\n\nFrontend: %s\n\nHTTP smoke passed.\n' \
             "$DEMO_URL" "$COMMIT" "$BACKEND" "$FRONTEND" >> "$GITHUB_STEP_SUMMARY"
