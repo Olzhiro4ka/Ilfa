@@ -16,6 +16,9 @@ GitHub Wiki, отдельный сайт и платная подписка дл
 
 ## Разделы
 
+- [Кабинет сотрудника](Cabinet.md)
+- [Редизайн A06 и проверки](A06-review.md)
+
 1. [Архитектура](Architecture.md)
 2. [Импорт XLS](Import-XLS.md)
 3. [Данные и метрики](Data-and-Metrics.md)

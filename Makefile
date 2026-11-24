@@ -26,3 +26,7 @@ demo-stop:
 demo-check: smoke
 demo-reset:
 	python3 scripts/demo/local.py reset
+
+.PHONY: demo-seed
+demo-seed:
+	python3 scripts/demo/local.py seed

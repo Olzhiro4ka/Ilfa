@@ -24,6 +24,7 @@ COPY --from=frontend_src package.json package-lock.json ./
 RUN npm ci
 COPY --from=frontend_src index.html vite.config.ts tsconfig.json ./
 COPY --from=frontend_src src ./src
+COPY --from=frontend_src public ./public
 RUN npm run build
 
 FROM nginx:1.28-alpine AS frontend

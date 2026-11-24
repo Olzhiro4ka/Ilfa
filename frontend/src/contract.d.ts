@@ -36,7 +36,8 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /** Update Draft */
+        patch: operations["update_draft_api_v1_campaigns__campaign_id__patch"];
         trace?: never;
     };
     "/api/v1/campaigns/{campaign_id}/approve": {
@@ -67,6 +68,23 @@ export interface paths {
         put?: never;
         /** Cancel */
         post: operations["cancel_api_v1_campaigns__campaign_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/campaigns/{campaign_id}/demo-test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Demo Test */
+        post: operations["demo_test_api_v1_campaigns__campaign_id__demo_test_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -398,6 +416,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/session/demo-login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Demo Login */
+        post: operations["demo_login_api_v1_session_demo_login_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/session/demo-logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Demo Logout */
+        post: operations["demo_logout_api_v1_session_demo_logout_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health/live": {
         parameters: {
             query?: never;
@@ -453,6 +505,11 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** ApproveRequest */
+        ApproveRequest: {
+            /** Review Token */
+            review_token: string;
+        };
         /** AudienceExample */
         AudienceExample: {
             /**
@@ -478,19 +535,6 @@ export interface components {
             is_demo: boolean;
             /** Provider */
             provider: string;
-        };
-        /** CampaignCreate */
-        CampaignCreate: {
-            /**
-             * Control Percent
-             * @default 0
-             */
-            control_percent: number;
-            /**
-             * Window Days
-             * @default 30
-             */
-            window_days: number;
         };
         /** CampaignResults */
         CampaignResults: {
@@ -555,6 +599,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Created By */
+            created_by?: string | null;
             /**
              * Id
              * Format: uuid
@@ -564,6 +610,11 @@ export interface components {
             is_demo: boolean;
             /** Provider */
             provider: string;
+            /**
+             * Revision
+             * @default 1
+             */
+            revision: number;
             /** Scenario */
             scenario: string;
             /** Snapshot Version */
@@ -573,6 +624,10 @@ export interface components {
             /** Status */
             status: string;
             template: components["schemas"]["TemplateView"] | null;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Updated By */
+            updated_by?: string | null;
             /**
              * Window Days
              * @default 30
@@ -604,6 +659,8 @@ export interface components {
         };
         /** ConsentChange */
         ConsentChange: {
+            /** Expected Updated At */
+            expected_updated_at?: string | null;
             /** Granted */
             granted: boolean;
         };
@@ -629,6 +686,50 @@ export interface components {
              * Format: date
              */
             visit_date: string;
+        };
+        /** DemoLogin */
+        DemoLogin: {
+            /** Employee Id */
+            employee_id: string;
+        };
+        /** DemoTest */
+        DemoTest: {
+            /** Is Demo */
+            is_demo: boolean;
+            /** Provider */
+            provider: string;
+            status: components["schemas"]["Status"];
+            template: components["schemas"]["TemplateView"];
+        };
+        /** DraftCreate */
+        DraftCreate: {
+            /**
+             * Control Percent
+             * @default 0
+             */
+            control_percent: number;
+            /** Creation Key */
+            creation_key?: string | null;
+            /**
+             * Window Days
+             * @default 30
+             */
+            window_days: number;
+        };
+        /** DraftUpdate */
+        DraftUpdate: {
+            /**
+             * Control Percent
+             * @default 0
+             */
+            control_percent: number;
+            /** Expected Revision */
+            expected_revision: number;
+            /**
+             * Window Days
+             * @default 30
+             */
+            window_days: number;
         };
         /** Economics */
         Economics: {
@@ -731,6 +832,8 @@ export interface components {
             items: components["schemas"]["MessageView"][];
             /** Provider */
             provider: string;
+            /** Total */
+            total?: number | null;
         };
         /** MessageView */
         MessageView: {
@@ -845,6 +948,8 @@ export interface components {
         };
         /** PatientDetail */
         PatientDetail: {
+            /** Consent Updated At */
+            consent_updated_at?: string | null;
             /**
              * First Visit Date
              * Format: date
@@ -861,6 +966,8 @@ export interface components {
             last_visit_date: string;
             /** Memberships */
             memberships: components["schemas"]["Membership"][];
+            /** Messaging Consent */
+            messaging_consent?: boolean | null;
             /** Monetary */
             monetary: string;
             /**
@@ -910,6 +1017,8 @@ export interface components {
             reason_counts: {
                 [key: string]: number;
             };
+            /** Review Token */
+            review_token?: string | null;
             template: components["schemas"]["TemplateView"];
             /**
              * Version
@@ -1045,6 +1154,18 @@ export interface components {
              * Format: uuid
              */
             version: string;
+        };
+        /** StaffSession */
+        StaffSession: {
+            /** Employee Id */
+            employee_id?: string | null;
+            /**
+             * Local Demo
+             * @default false
+             */
+            local_demo: boolean;
+            /** Role */
+            role: string;
         };
         /**
          * Status
@@ -1183,7 +1304,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CampaignCreate"];
+                "application/json": components["schemas"]["DraftCreate"];
             };
         };
         responses: {
@@ -1346,6 +1467,95 @@ export interface operations {
             };
         };
     };
+    update_draft_api_v1_campaigns__campaign_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                campaign_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CampaignView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     approve_api_v1_campaigns__campaign_id__approve_post: {
         parameters: {
             query?: never;
@@ -1355,7 +1565,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ApproveRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -1516,11 +1730,97 @@ export interface operations {
             };
         };
     };
+    demo_test_api_v1_campaigns__campaign_id__demo_test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                campaign_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DemoTest"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     messages_api_v1_campaigns__campaign_id__messages_get: {
         parameters: {
             query?: {
                 limit?: number;
                 offset?: number;
+                status?: components["schemas"]["Status"] | null;
             };
             header?: never;
             path: {
@@ -2047,7 +2347,9 @@ export interface operations {
     };
     create_api_v1_imports_post: {
         parameters: {
-            query?: never;
+            query?: {
+                creation_key?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -2869,6 +3171,7 @@ export interface operations {
                 limit?: number;
                 offset?: number;
                 segment_id?: components["schemas"]["SegmentId"] | null;
+                search?: string | null;
             };
             header?: never;
             path?: never;
@@ -3290,8 +3593,160 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    "application/json": components["schemas"]["StaffSession"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    demo_login_api_v1_session_demo_login_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DemoLogin"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffSession"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    demo_logout_api_v1_session_demo_logout_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
                     "application/json": {
-                        [key: string]: string;
+                        [key: string]: boolean;
                     };
                 };
             };

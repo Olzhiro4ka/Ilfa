@@ -1,7 +1,7 @@
 import os
 from collections import Counter
 from collections.abc import AsyncIterator
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from html import escape
 from secrets import compare_digest
@@ -10,11 +10,12 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from app.core.auth import Role, require_role
+from app.core.audit import record_action
+from app.core.auth import Role, demo_enabled, require_role
 from app.db.database import engine
 
 from . import service
@@ -32,6 +33,18 @@ class CampaignCreate(BaseModel):
     window_days: int = Field(30, ge=1, le=365)
 
 
+class DraftCreate(CampaignCreate):
+    creation_key: UUID | None = None
+
+
+class DraftUpdate(CampaignCreate):
+    expected_revision: int = Field(ge=1)
+
+
+class ApproveRequest(BaseModel):
+    review_token: str = Field(min_length=64, max_length=64)
+
+
 class TemplateView(BaseModel):
     id: str
     version: int
@@ -43,6 +56,10 @@ class TemplateView(BaseModel):
 class CampaignView(CampaignCreate):
     id: UUID
     status: str
+    revision: int = 1
+    updated_at: datetime | None = None
+    updated_by: str | None = None
+    created_by: str | None = None
     created_at: datetime
     snapshot_version: UUID | None
     as_of_date: date | None
@@ -58,6 +75,7 @@ class CampaignView(CampaignCreate):
 
 class ConsentChange(BaseModel):
     granted: bool
+    expected_updated_at: AwareDatetime | None = None
 
 
 class DemoView(BaseModel):
@@ -72,7 +90,13 @@ class AudienceExample(BaseModel):
     text: str | None
 
 
+class DemoTest(DemoView):
+    status: Status
+    template: TemplateView
+
+
 class Preview(DemoView):
+    review_token: str | None = None
     version: UUID
     as_of_date: date
     template: TemplateView
@@ -97,6 +121,7 @@ class EventView(BaseModel):
 
 class MessageHistory(DemoView):
     items: list[MessageView]
+    total: int | None = None
 
 
 class EventHistory(DemoView):
@@ -161,7 +186,7 @@ Offset = Annotated[int, Query(ge=0)]
 
 
 def operator_identity(request: Request) -> str:
-    actor = request.headers.get("X-Ilfa-User", "").strip()
+    actor = (request.state.actor or "").strip()
     if not actor or len(actor) > 128:
         raise HTTPException(403, "Прокси не передал идентификатор сотрудника")
     return actor
@@ -174,17 +199,53 @@ def authorize_provider(authorization: Annotated[str, Header()] = "") -> None:
 
 
 @router.post("/campaigns", dependencies=[operator], response_model=CampaignView, status_code=201)
-async def create_campaign(body: CampaignCreate, connection: Conn):
+async def create_campaign(body: DraftCreate, request: Request, connection: Conn):
+    actor = operator_identity(request)
     records = await service.rows(
         connection,
         """
-        INSERT INTO campaigns (id, control_percent, window_days)
-        VALUES (:id, :control_percent, :window_days) RETURNING *
-    """,
-        id=uuid4(),
-        **body.model_dump(),
+        INSERT INTO campaigns (id, control_percent, window_days, created_by, creation_key)
+        VALUES (:id, :control_percent, :window_days, :actor, :creation_key)
+        ON CONFLICT (creation_key) DO NOTHING
+        RETURNING *
+        """,
+        id=uuid4(), actor=actor, **body.model_dump(),
     )
+    if records:
+        await record_action(connection, actor, "campaign.create", records[0]["id"])
+    else:
+        records = await service.rows(
+            connection, "SELECT * FROM campaigns WHERE creation_key = :key",
+            key=body.creation_key,
+        )
+        record = records[0]
+        if record["created_by"] != actor:
+            raise HTTPException(409, "Ключ создания уже использован")
     return service.describe(records[0])
+
+
+@router.patch("/campaigns/{campaign_id}", dependencies=[operator], response_model=CampaignView)
+async def update_draft(campaign_id: UUID, body: DraftUpdate, request: Request, connection: Conn):
+    actor = operator_identity(request)
+    record = await service.campaign(connection, campaign_id, lock=True)
+    if record["status"] != "draft" or record["revision"] != body.expected_revision:
+        raise HTTPException(409, "Черновик изменился. Проверьте актуальную версию")
+    updated = await service.rows(connection, """
+        UPDATE campaigns SET window_days = :days, control_percent = :control,
+            revision = revision + 1, updated_by = :actor, updated_at = clock_timestamp()
+        WHERE id = :id RETURNING *
+    """, days=body.window_days, control=body.control_percent, actor=actor, id=campaign_id)
+    await record_action(connection, actor, "campaign.update", campaign_id)
+    return service.describe(updated[0])
+
+
+@router.post("/campaigns/{campaign_id}/demo-test", dependencies=[operator], response_model=DemoTest)
+async def demo_test(campaign_id: UUID, connection: Conn):
+    record = await service.campaign(connection, campaign_id)
+    template = record["template"] or active_template()
+    # A fixed synthetic key drives the provider's acceptance path. No patient is addressed.
+    events = DemoProvider().initial_events(UUID(int=5), datetime.now(UTC))
+    return {**service.DEMO, "status": events[0].status, "template": template}
 
 
 @router.get("/campaigns", dependencies=[viewer], response_model=list[CampaignView])
@@ -239,6 +300,8 @@ async def preview(campaign_id: UUID, connection: Conn):
         **snapshot,
         "template": template,
         "examples": examples,
+        "review_token": service.review_token(record, snapshot, template, audience)
+        if record["status"] == "draft" else None,
         "reason_counts": Counter(row["reason_code"] for row in audience),
         "assignments": Counter(row["assignment"] for row in audience),
     }
@@ -247,23 +310,34 @@ async def preview(campaign_id: UUID, connection: Conn):
 @router.post(
     "/campaigns/{campaign_id}/approve", dependencies=[operator], response_model=CampaignView
 )
-async def approve(campaign_id: UUID, request: Request, connection: Conn):
+async def approve(campaign_id: UUID, request: Request, connection: Conn, body: ApproveRequest | None = None):
     actor = operator_identity(request)
     record = await service.campaign(connection, campaign_id, lock=True)
-    return service.describe(await service.approve(connection, record, actor))
+    if body is None and demo_enabled() and record["approved_at"] is None:
+        raise HTTPException(422, "Сначала проверьте состав аудитории и шаблон")
+    approved = await service.approve(connection, record, actor, body.review_token if body else None)
+    if record["approved_at"] is None:
+        await record_action(connection, actor, "campaign.approve", campaign_id)
+    return service.describe(approved)
 
 
 @router.post("/campaigns/{campaign_id}/start", dependencies=[operator], response_model=CampaignView)
-async def start(campaign_id: UUID, connection: Conn):
+async def start(campaign_id: UUID, request: Request, connection: Conn):
     record = await service.campaign(connection, campaign_id, lock=True)
-    return service.describe(await service.start(connection, record))
+    if record["started_at"] is not None:
+        return service.describe(record)
+    started = await service.start(connection, record)
+    await record_action(connection, operator_identity(request), "campaign.start", campaign_id)
+    return service.describe(started)
 
 
 @router.post(
     "/campaigns/{campaign_id}/cancel", dependencies=[operator], response_model=CampaignView
 )
-async def cancel(campaign_id: UUID, connection: Conn):
+async def cancel(campaign_id: UUID, request: Request, connection: Conn):
     record = await service.campaign(connection, campaign_id, lock=True)
+    if record["status"] == "cancelled":
+        return service.describe(record)
     if record["status"] == "completed":
         raise HTTPException(409, "Кампания завершена")
     record = (
@@ -275,6 +349,7 @@ async def cancel(campaign_id: UUID, connection: Conn):
             id=campaign_id,
         )
     )[0]
+    await record_action(connection, operator_identity(request), "campaign.cancel", campaign_id)
     return service.describe(record)
 
 
@@ -291,34 +366,48 @@ async def set_consent(patient_id: UUID, body: ConsentChange, request: Request, c
     )
     if patient is None:
         raise HTTPException(404, "Пациент не найден")
+    previous = await connection.execute(
+        text("SELECT granted, updated_at FROM messaging_consents WHERE patient_id = :id"), {"id": patient_id},
+    )
+    current = previous.mappings().one_or_none()
+    if current is not None and current["granted"] == body.granted:
+        return {**service.DEMO, "granted": body.granted}
+    updated_at = current["updated_at"] if current is not None else None
+    if "expected_updated_at" in body.model_fields_set and updated_at != body.expected_updated_at:
+        raise HTTPException(409, "Согласие изменилось. Проверьте текущую запись")
     await connection.execute(
         text("""
         INSERT INTO messaging_consents (patient_id, granted, updated_by)
         VALUES (:id, :granted, :actor)
         ON CONFLICT (patient_id) DO UPDATE
-        SET granted = EXCLUDED.granted, updated_by = EXCLUDED.updated_by, updated_at = now()
+        SET granted = EXCLUDED.granted, updated_by = EXCLUDED.updated_by, updated_at = clock_timestamp()
     """),
         {"id": patient_id, "granted": body.granted, "actor": actor},
     )
+    await record_action(connection, actor, "consent.grant" if body.granted else "consent.revoke", patient_id)
     return {**service.DEMO, "granted": body.granted}
 
 
 @router.get(
     "/campaigns/{campaign_id}/messages", dependencies=[operator], response_model=MessageHistory
 )
-async def messages(campaign_id: UUID, connection: Conn, limit: PageSize = 50, offset: Offset = 0):
+async def messages(
+    campaign_id: UUID, connection: Conn, limit: PageSize = 50, offset: Offset = 0,
+    status: Status | None = None,
+):
     await service.campaign(connection, campaign_id)
-    items = await service.rows(
+    criteria = "campaign_id = :id" + (" AND status = :status" if status else "")
+    parameters = {"id": campaign_id, "status": status}
+    records = await service.rows(
         connection,
-        """
-        SELECT id, patient_id, status, skip_reason FROM messages
-        WHERE campaign_id = :id ORDER BY id LIMIT :limit OFFSET :offset
-    """,
-        id=campaign_id,
-        limit=limit,
-        offset=offset,
+        f"""
+        SELECT id, patient_id, status, skip_reason FROM messages WHERE {criteria}
+        ORDER BY id LIMIT :limit OFFSET :offset
+        """,
+        **parameters, limit=limit, offset=offset,
     )
-    return {**service.DEMO, "items": items}
+    total = await connection.scalar(text(f"SELECT count(*) FROM messages WHERE {criteria}"), parameters)
+    return {**service.DEMO, "items": records, "total": total}
 
 
 @router.get("/messages/{message_id}/events", dependencies=[operator], response_model=EventHistory)

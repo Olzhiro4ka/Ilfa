@@ -68,6 +68,8 @@ class Patients(Published, Page[Patient]):
 
 
 class PatientDetail(Published, Patient):
+    messaging_consent: bool | None = None
+    consent_updated_at: datetime | None = None
     visits: Page[VisitSummary]
 
 
@@ -224,25 +226,30 @@ PATIENT_WITH_MEMBERSHIPS = """
 """
 
 
-@router.get("/patients")
+@router.get("/patients", dependencies=[Depends(require_role(Role.operator))])
 async def patients(
     connection: Connection,
     limit: Limit = 50,
     offset: Offset = 0,
     segment_id: SegmentId | None = None,
+    search: Annotated[str | None, Query(max_length=120)] = None,
 ) -> Patients:
     snapshot = await published_snapshot(connection)
     if snapshot is None:
         return Patients(snapshot=None, items=[], total=0, limit=limit, offset=offset)
     schema = snapshot_schema(snapshot.version)
-    criteria = ""
+    conditions = []
     parameters = {}
     if segment_id:
-        criteria = f"""
-            WHERE EXISTS (SELECT 1 FROM {schema}.mart_segment_memberships m
-                          WHERE m.patient_id = f.patient_id AND m.segment_id = :segment)
-        """
+        conditions.append(f"""
+            EXISTS (SELECT 1 FROM {schema}.mart_segment_memberships m
+                    WHERE m.patient_id = f.patient_id AND m.segment_id = :segment)
+        """)
         parameters = {"segment": segment_id.value}
+    if search and search.strip():
+        conditions.append("strpos(lower(concat_ws(' ', f.surname, f.given_name)), lower(:search)) > 0")
+        parameters["search"] = search.strip()
+    criteria = " WHERE " + " AND ".join(conditions) if conditions else ""
     total = await connection.scalar(
         text(f"SELECT count(*) FROM {schema}.mart_patient_features f {criteria}"),
         parameters,
@@ -259,7 +266,7 @@ async def patients(
     return Patients(snapshot=snapshot, items=items, total=total, limit=limit, offset=offset)
 
 
-@router.get("/patients/{patient_id}")
+@router.get("/patients/{patient_id}", dependencies=[Depends(require_role(Role.operator))])
 async def patient(
     connection: Connection,
     patient_id: UUID,
@@ -287,7 +294,13 @@ async def patient(
         limit=limit,
         offset=offset,
     )
+    consent_result = await connection.execute(
+        text("SELECT granted, updated_at FROM messaging_consents WHERE patient_id = :id"), {"id": patient_id},
+    )
+    consent = consent_result.mappings().one_or_none()
     return PatientDetail(
+        messaging_consent=consent["granted"] if consent is not None else None,
+        consent_updated_at=consent["updated_at"] if consent is not None else None,
         snapshot=snapshot,
         **features[0],
         visits=Page[VisitSummary](

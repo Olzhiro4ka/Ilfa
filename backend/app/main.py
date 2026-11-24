@@ -1,14 +1,24 @@
 import asyncio
 from uuid import UUID, uuid4
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteError
 
 from app.analytics.api import router as analytics_router
-from app.core.auth import Role, require_role
+from app.core.auth import (
+    DEMO_USERS,
+    SESSION_COOKIE,
+    SESSION_SECONDS,
+    Role,
+    check_origin,
+    check_proxy,
+    demo_enabled,
+    issue_session,
+    require_role,
+)
 from app.db.database import check_revision
 from app.ingestion.api import router as imports_router
 from app.ingestion.service import ImportErrorResponse
@@ -81,9 +91,46 @@ def metrics():
     return "# TYPE ilfa_api_up gauge\nilfa_api_up 1\n"
 
 
-@app.get("/api/v1/session")
-def session(role: Role = Depends(require_role(Role.viewer))) -> dict[str, str]:
-    return {"role": role.name}
+class StaffSession(BaseModel):
+    role: str
+    employee_id: str | None = None
+    local_demo: bool = False
+
+
+class DemoLogin(BaseModel):
+    employee_id: str
+
+
+@app.get("/api/v1/session", response_model=StaffSession, response_model_exclude_defaults=True)
+def session(request: Request, role: Role = Depends(require_role(Role.viewer))) -> StaffSession:
+    return StaffSession(role=role.name, employee_id=request.state.actor, local_demo=demo_enabled())
+
+
+@app.post("/api/v1/session/demo-login", response_model=StaffSession)
+def demo_login(body: DemoLogin, request: Request, response: Response) -> StaffSession:
+    check_proxy(request)
+    check_origin(request)
+    if not demo_enabled():
+        raise HTTPException(404, "Локальный вход отключён")
+    role = DEMO_USERS.get(body.employee_id)
+    if role is None:
+        raise HTTPException(422, "Неизвестная демонстрационная личность")
+    response.set_cookie(
+        SESSION_COOKIE, issue_session(body.employee_id), max_age=SESSION_SECONDS,
+        httponly=True, samesite="strict", path="/api/v1",
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return StaffSession(role=role.name, employee_id=body.employee_id, local_demo=True)
+
+
+@app.post("/api/v1/session/demo-logout")
+def demo_logout(request: Request, response: Response) -> dict[str, bool]:
+    check_proxy(request)
+    check_origin(request)
+    if not demo_enabled():
+        raise HTTPException(404, "Локальный вход отключён")
+    response.delete_cookie(SESSION_COOKIE, path="/api/v1", httponly=True, samesite="strict")
+    return {"signed_out": True}
 
 
 @app.exception_handler(ImportErrorResponse)

@@ -2,7 +2,7 @@
 case "${ILFA_AUTH_MODE:-}" in
   local)
     ILFA_AUTH_LOCATION='return 204;'
-    ILFA_ROLE_DIRECTIVE='proxy_set_header X-Ilfa-Role operator; proxy_set_header X-Ilfa-User local-operator;'
+    ILFA_ROLE_DIRECTIVE='proxy_set_header X-Ilfa-Role ""; proxy_set_header X-Ilfa-User "";'
     ;;
   external)
     : "${ILFA_AUTH_HOST:?external authentication host required}"

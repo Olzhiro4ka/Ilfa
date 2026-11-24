@@ -11,16 +11,17 @@ type Options<T> = {
   query?: T extends { parameters: { query?: infer Q } } ? Q : never
   signal?: AbortSignal
 } & (T extends { requestBody: { content: { 'application/json': infer B } } }
-  ? { body: B } : { body?: T extends { requestBody: { content: { 'multipart/form-data': unknown } } } ? FormData : never })
+  ? { body: B } : T extends { requestBody?: { content: { 'application/json': infer B } } }
+    ? { body?: B } : { body?: T extends { requestBody: { content: { 'multipart/form-data': unknown } } } ? FormData : never })
 
 export class ApiError extends Error {
-  constructor(readonly status: number, readonly requestId?: string) {
-    super(status === 403 ? 'Недостаточно прав для этой операции.'
-      : status === 401 ? 'Войдите в кабинет через прокси авторизации.'
+  constructor(readonly status: number, readonly requestId?: string, message?: string) {
+    super(message || (status === 403 ? 'Недостаточно прав для этой операции.'
+      : status === 401 ? 'Сессия завершилась. Войдите в кабинет снова.'
       : status === 409 ? 'Состояние изменилось или операция пока недоступна. Обновите данные.'
       : status === 422 ? 'Сервер отклонил данные. Проверьте значения полей.'
       : status === 413 ? 'Размер файлов превышает ограничение сервера.'
-      : 'Не удалось выполнить запрос.')
+      : 'Не удалось выполнить запрос.'))
   }
 }
 
@@ -42,6 +43,11 @@ export async function api<P extends Route, M extends keyof paths[P] & string>(
     headers: options.body && !multipart ? { 'Content-Type': 'application/json' } : undefined,
     body: multipart ? options.body as FormData : JSON.stringify(options.body),
   })
-  if (!response.ok) throw new ApiError(response.status, response.headers.get('x-request-id') ?? undefined)
+  if (!response.ok) {
+    const error = await response.json().catch(() => undefined)
+    const message = error?.error?.message
+    throw new ApiError(response.status, response.headers.get('x-request-id') ?? undefined,
+      typeof message === 'string' && response.status < 500 ? message : undefined)
+  }
   return response.json()
 }

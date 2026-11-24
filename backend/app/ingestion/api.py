@@ -77,8 +77,8 @@ Service = Annotated[ImportService, Depends(import_service)]
 
 
 @router.post("", status_code=201, response_model=ImportReference)
-async def create(role: Operator, service: Service):
-    return {"import_id": await service.create("api")}
+async def create(request: Request, role: Operator, service: Service, creation_key: UUID | None = None):
+    return {"import_id": await service.create("api", request.state.actor, creation_key)}
 
 
 @router.get("", response_model=Page[Progress])
@@ -165,6 +165,6 @@ async def upload(import_id: UUID, request: Request, role: Operator, service: Ser
 
 
 @router.post("/{import_id}/finalize", status_code=202, response_model=Progress)
-async def finalize(import_id: UUID, role: Operator, service: Service):
-    await service.finalize(import_id)
+async def finalize(import_id: UUID, request: Request, role: Operator, service: Service):
+    await service.finalize(import_id, request.state.actor)
     return await service.get(import_id)

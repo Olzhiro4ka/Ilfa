@@ -12,20 +12,22 @@ export function useResource<T>(
   useEffect(() => {
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout>
-    let remaining = 30
     async function refresh() {
       try {
         const data = await load(controller.signal)
         if (controller.signal.aborted) return
         setState({ data, loading: false, load, attempt })
-        if (shouldPoll?.(data) && remaining-- > 0) timer = setTimeout(refresh, 2000)
+        if (shouldPoll?.(data)) timer = setTimeout(refresh, shouldPoll === poll ? 4000 : 2000)
       } catch (error) {
         if (!controller.signal.aborted) {
           setState(previous => ({
-            data: previous.load === load && previous.attempt === attempt && !(error instanceof ApiError && [401, 403].includes(error.status))
+            data: previous.load === load && !(error instanceof ApiError && [401, 403].includes(error.status))
               ? previous.data : undefined,
             error, loading: false, load, attempt,
           }))
+          if (shouldPoll && !(error instanceof ApiError && [401, 403, 404].includes(error.status))) {
+            timer = setTimeout(refresh, 6000)
+          }
         }
       }
     }
@@ -36,10 +38,12 @@ export function useResource<T>(
     }
   }, [load, shouldPoll, attempt])
   return {
-    ...(state.load === load && state.attempt === attempt ? state : { loading: true } as Resource<T>),
+    ...(state.load === load && (state.data !== undefined || state.attempt === attempt) ? state : { loading: true } as Resource<T>),
     refresh: () => setAttempt(value => value + 1),
   }
 }
+
+export const poll = () => true
 
 export function Problem({ error, retry }: { error: unknown; retry?: () => void }) {
   if (!error) return null
@@ -54,7 +58,30 @@ export function Content<T>({ value, children }: {
 }) {
   return <>{value.loading && <p role="status">Загрузка…</p>}
     <Problem error={value.error} retry={value.refresh}/>
+    {!!value.error && value.data !== undefined && <p className="notice">Показаны последние полученные данные.</p>}
     {value.data !== undefined && children(value.data)}</>
+}
+
+export function announceSuccess(message: string) {
+  window.dispatchEvent(new CustomEvent('ilfa-success', { detail: message }))
+}
+
+export function Toast() {
+  const [message, setMessage] = useState('')
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>
+    function show(event: Event) {
+      clearTimeout(timer)
+      setMessage((event as CustomEvent<string>).detail)
+      timer = setTimeout(() => setMessage(''), 5000)
+    }
+    window.addEventListener('ilfa-success', show)
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('ilfa-success', show)
+    }
+  }, [])
+  return <div className="toast-region" role="status">{message && <p>{message}</p>}</div>
 }
 
 export function Panel({ title, children }: { title: string; children: ReactNode }) {
@@ -96,11 +123,23 @@ const labels: Record<string, string> = {
   completed: 'Завершено', completed_with_errors: 'Завершено с ошибками', failed: 'Ошибка',
   pending: 'Ожидает обработки', refreshing: 'Обновляется', ready: 'Готово', imported: 'Импортирован',
   duplicate: 'Дубликат', rejected: 'Отклонён', needs_review: 'Нужна проверка', draft: 'Черновик',
-  approved: 'Подтверждена', running: 'Выполняется', cancelled: 'Отменена', accepted: 'Принято',
-  delivered: 'Доставлено', unknown: 'Неизвестно', skipped: 'Пропущено', treatment: 'Получатели',
+  approved: 'Подтверждена', running: 'Выполняется', cancelled: 'Отменена', accepted: 'Принято провайдером',
+  delivered: 'Доставлено', unknown: 'Результат неизвестен', skipped: 'Пропущено', treatment: 'Получатели',
   control: 'Контроль', excluded: 'Исключён', CONSENT_REVOKED: 'Согласие отозвано',
   CAMPAIGN_INACTIVE: 'Кампания остановлена', OCCASION_OUTDATED: 'Повод больше не актуален',
   NO_CONSENT: 'Согласие отсутствует',
+  NOT_EXACTLY_ONE_VISIT: 'Количество визитов отличается от одного',
+  FIRST_VISIT_TOO_RECENT: 'После первого визита ещё не прошло 180 дней',
+  LAPSED_AFTER_FIRST_VISIT: 'Единственный визит был не менее 180 дней назад',
+  XLS_CORRUPT: 'Не удалось прочитать XLS', XLS_UNSUPPORTED_FORMAT: 'Неподдерживаемый формат',
+  XLS_FILE_TOO_LARGE: 'Файл больше допустимого размера', XLS_INVALID_DATE: 'Дата визита не распознана',
+  XLS_INVALID_NUMBER: 'Число или сумма не распознаны', XLS_INVALID_SERVICE_ROW: 'Строка услуги заполнена некорректно',
+  XLS_AMBIGUOUS_LAYOUT: 'Несколько подходящих вариантов структуры', XLS_LAYOUT_MISMATCH: 'Структура листа отличается от ожидаемой',
+  XLS_REQUIRED_FIELD_MISSING: 'Обязательное поле не заполнено', XLS_MISSING_DOCTOR: 'Отсутствует имя врача',
+  XLS_PATIENT_KEY_CONFLICT: 'Данные пациента требуют сверки', XLS_UNCONFIRMED_VISIT_KEY: 'Ключ визита требует сверки',
+  XLS_VISIT_NUMBER_MISMATCH: 'Номер визита отличается', XLS_OBJECT_INTEGRITY: 'Проверка целостности файла не пройдена',
+  XLS_READ_FAILED: 'Хранилище не вернуло файл',
+
 }
 export const label = (value: string) => labels[value] ?? value
 

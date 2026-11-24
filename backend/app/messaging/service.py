@@ -76,13 +76,20 @@ async def candidates(connection: AsyncConnection, record: dict) -> tuple[dict, l
     return snapshot, audience
 
 
-async def approve(connection: AsyncConnection, record: dict, actor: str) -> dict:
+def review_token(record: dict, snapshot: dict, template: dict, audience: list[dict]) -> str:
+    content = json.dumps([record["revision"], snapshot, template, audience], default=str, sort_keys=True)
+    return sha256(content.encode()).hexdigest()
+
+
+async def approve(connection: AsyncConnection, record: dict, actor: str, expected_review: str | None = None) -> dict:
     if record["approved_at"] is not None:
         return record
     if record["status"] != "draft":
         raise HTTPException(409, "Кампания недоступна для утверждения")
     snapshot, audience = await candidates(connection, record)
     template = active_template()
+    if expected_review is not None and review_token(record, snapshot, template, audience) != expected_review:
+        raise HTTPException(409, "Состав аудитории или настройки изменились. Повторите проверку")
     if audience:
         await connection.execute(
             text("""
