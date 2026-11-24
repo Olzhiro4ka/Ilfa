@@ -1,3 +1,9 @@
+upstream ilfa_api {
+    zone ilfa_api 64k;
+    resolver ${ILFA_DNS} valid=2s ipv6=off;
+    server ${ILFA_API_UPSTREAM}:8000 resolve;
+}
+
 server {
     listen 8080;
     server_tokens off;
@@ -19,7 +25,10 @@ server {
         ${ILFA_ROLE_DIRECTIVE}
         proxy_set_header Authorization "Bearer ${ILFA_PROXY_TOKEN}";
         proxy_set_header Host $host;
-        proxy_pass http://api:8000;
+        proxy_connect_timeout 2s;
+        proxy_next_upstream error timeout http_502 http_503 http_504;
+        proxy_next_upstream_tries 2;
+        proxy_pass http://ilfa_api;
     }
     location / {
         auth_request /_staff;

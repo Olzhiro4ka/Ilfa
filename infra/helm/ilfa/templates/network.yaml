@@ -8,6 +8,7 @@
   "prometheus" (list "grafana")
   "grafana" (list)
   "frontend" (list) }}
+{{- $ports := dict "api" 8000 "postgres" 5432 "s3" 8333 "redis" 6379 "exporter" 8000 "prometheus" 9090 }}
 {{- range $name, $sources := $rules }}
 ---
 apiVersion: networking.k8s.io/v1
@@ -32,6 +33,7 @@ spec:
         - podSelector:
             matchLabels: {ilfa-component: {{ . }}}
       {{- end }}
+      ports: [{port: {{ index $ports $name }}, protocol: TCP}]
   {{- else }}
   ingress: []
   {{- end }}

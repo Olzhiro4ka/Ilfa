@@ -34,3 +34,8 @@ case "${ILFA_PROXY_TOKEN:-}" in ''|*[!a-zA-Z0-9_-]*) exit 64 ;; esac
 # Nginx's entrypoint substitutes these values into the configuration template.
 # shellcheck disable=SC2090
 export ILFA_AUTH_LOCATION ILFA_ROLE_DIRECTIVE
+ILFA_DNS=$(awk '/^nameserver[[:space:]]/ { print $2; exit }' /etc/resolv.conf)
+: "${ILFA_DNS:?resolver required}"
+: "${ILFA_API_UPSTREAM:=api}"
+case "$ILFA_API_UPSTREAM" in *[!a-zA-Z0-9.-]*) exit 64 ;; esac
+export ILFA_DNS ILFA_API_UPSTREAM

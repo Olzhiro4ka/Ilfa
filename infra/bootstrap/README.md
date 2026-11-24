@@ -121,7 +121,8 @@ infra/bootstrap/check-replicas.sh ilfa http://localhost:8080
 Prometheus собирает p95 по API-гистограмме без меток URL и пользователей.
 Ошибка импорта считается по отклонённым файлам. Глубина и возраст очереди
 считаются по активным заданиям PostgreSQL, повторы берутся из метрики A02.
-В Helm каждая готовая API-реплика обнаруживается DNS headless Service.
+В Helm Nginx и Prometheus обнаруживают готовые API-реплики через headless
+Service. При штатной остановке API даёт endpoint время выйти из маршрутизации.
 Backend и frontend имеют жёсткое правило размещения реплик по разным узлам.
 Grafana и Prometheus не получают Ingress. Для доступа к namespace
 ограничьте RBAC на port-forward и создание подов.

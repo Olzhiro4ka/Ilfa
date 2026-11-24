@@ -27,3 +27,17 @@ automountServiceAccountToken: false
 imagePullSecrets: {{ toJson . }}
 {{- end }}
 {{- end }}
+
+{{- define "ilfa.prometheusConfig" -}}
+global:
+  scrape_interval: 15s
+scrape_configs:
+  - job_name: ilfa-api
+    dns_sd_configs:
+      - names: [{{ printf "api-replicas.%s.svc.cluster.local" .Release.Namespace | quote }}]
+        type: A
+        port: 8000
+  - job_name: ilfa-jobs
+    static_configs:
+      - targets: [exporter:8000]
+{{- end }}
