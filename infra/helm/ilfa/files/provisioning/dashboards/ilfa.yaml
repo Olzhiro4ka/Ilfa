@@ -1,0 +1,6 @@
+apiVersion: 1
+providers:
+  - name: Ilfa
+    type: file
+    options:
+      path: /var/lib/ilfa-dashboards

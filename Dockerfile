@@ -1,0 +1,30 @@
+FROM ghcr.io/astral-sh/uv:0.10.0 AS uv
+FROM python:3.12-slim-bookworm AS backend
+COPY --from=uv /uv /usr/local/bin/uv
+WORKDIR /srv/ilfa/backend
+COPY --from=backend_src pyproject.toml uv.lock ./
+RUN uv sync --locked --no-dev --group analytics && \
+    uv pip install --python .venv/bin/python prometheus-client==0.23.1
+COPY --from=backend_src app ./app
+COPY --from=backend_src migrations ./migrations
+COPY --from=backend_src alembic.ini ./
+COPY --from=analytics_src dbt /srv/ilfa/analytics/dbt
+COPY --from=monitoring_src telemetry.py ./
+COPY backend-entrypoint.sh /usr/local/bin/ilfa
+ENV PATH="/srv/ilfa/backend/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+USER 10001:10001
+ENTRYPOINT ["ilfa"]
+CMD ["api"]
+
+FROM node:24-bookworm-slim AS web-build
+WORKDIR /web
+COPY --from=frontend_src package.json package-lock.json ./
+RUN npm ci
+COPY --from=frontend_src index.html vite.config.ts tsconfig.json ./
+COPY --from=frontend_src src ./src
+RUN npm run build
+
+FROM nginx:1.28-alpine AS frontend
+COPY --from=web-build /web/dist /usr/share/nginx/html
+COPY frontend.conf.template /etc/nginx/templates/default.conf.template
+COPY 15-ilfa-auth.sh /docker-entrypoint.d/15-ilfa-auth.envsh

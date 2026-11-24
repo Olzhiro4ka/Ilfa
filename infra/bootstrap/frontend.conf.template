@@ -1,0 +1,35 @@
+server {
+    listen 8080;
+    server_tokens off;
+    access_log off;
+    root /usr/share/nginx/html;
+    client_max_body_size 65m;
+
+    location = /_staff {
+        internal;
+        ${ILFA_AUTH_LOCATION}
+    }
+
+    # A callback uses the separate provider identity enforced by the API.
+    location = /api/v1/provider-events/demo {
+        return 404;
+    }
+    location /api/v1/ {
+        auth_request /_staff;
+        ${ILFA_ROLE_DIRECTIVE}
+        proxy_set_header Authorization "Bearer ${ILFA_PROXY_TOKEN}";
+        proxy_set_header Host $host;
+        proxy_pass http://api:8000;
+    }
+    location / {
+        auth_request /_staff;
+        try_files $uri $uri/ /index.html;
+    }
+}
+
+server {
+    listen 8081;
+    access_log off;
+    location = /health/live { return 200 "ok\n"; }
+    location = /health/ready { return 200 "ready\n"; }
+}

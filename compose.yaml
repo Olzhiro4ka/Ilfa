@@ -1,0 +1,145 @@
+x-backend: &backend
+  image: ilfa-backend:local
+  build:
+    context: ./infra/bootstrap
+    dockerfile: ../../Dockerfile
+    target: backend
+    additional_contexts:
+      backend_src: ./backend
+      analytics_src: ./analytics
+      monitoring_src: ./infra/monitoring
+  environment: &app-env
+    DATABASE_URL: ${DATABASE_URL:?run infra/bootstrap/local-env.sh}
+    REDIS_URL: redis://redis:6379/0
+    ILFA_S3_ENDPOINT_URL: http://s3:8333
+    ILFA_IMPORT_BUCKET: ilfa-imports
+    AWS_DEFAULT_REGION: us-east-1
+    AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?required}
+    AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?required}
+    ILFA_PROXY_TOKEN: ${ILFA_PROXY_TOKEN:?required}
+    ILFA_DEMO_PROVIDER_TOKEN: ${ILFA_DEMO_PROVIDER_TOKEN:?required}
+    ILFA_PUBLIC_ORIGIN: ${ILFA_PUBLIC_ORIGIN:-http://localhost:8080}
+  mem_limit: 768m
+
+services:
+  postgres:
+    image: postgres:16.13-bookworm
+    environment:
+      POSTGRES_USER: ilfa
+      POSTGRES_DB: ilfa
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
+    volumes: [postgres:/var/lib/postgresql/data]
+    mem_limit: 768m
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "ilfa", "-d", "ilfa"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+  redis:
+    image: redis:7.4.8-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redis:/data]
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+  s3:
+    image: chrislusf/seaweedfs:4.55
+    command: ["mini", "-dir=/data"]
+    environment:
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?required}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?required}
+    volumes: [s3:/data]
+    mem_limit: 768m
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "8333"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+  migrate:
+    <<: *backend
+    command: [migrate]
+    depends_on:
+      postgres: {condition: service_healthy}
+  bucket:
+    <<: *backend
+    command: [bucket]
+    depends_on:
+      s3: {condition: service_healthy}
+  api:
+    <<: *backend
+    command: [api]
+    restart: unless-stopped
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      bucket: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://localhost:8000/health/ready', timeout=4)"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  worker:
+    <<: *backend
+    command: [worker]
+    mem_limit: 1536m
+    restart: unless-stopped
+    depends_on:
+      api: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "sh", "-c", "kill -0 1"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+  frontend:
+    image: ilfa-frontend:local
+    build:
+      context: ./infra/bootstrap
+      dockerfile: ../../Dockerfile
+      target: frontend
+      additional_contexts:
+        frontend_src: ./frontend
+    environment:
+      ILFA_AUTH_MODE: local
+      ILFA_PROXY_TOKEN: ${ILFA_PROXY_TOKEN:?required}
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on:
+      api: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/health/ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  exporter:
+    <<: *backend
+    profiles: [observability]
+    command: [metrics]
+    depends_on:
+      api: {condition: service_healthy}
+  prometheus:
+    image: prom/prometheus:v3.5.1
+    profiles: [observability]
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=7d"]
+    volumes:
+      - ./infra/monitoring/prometheus-compose.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus:/prometheus
+  grafana:
+    image: grafana/grafana:12.3.4
+    profiles: [observability]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?required}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    ports: ["127.0.0.1:3000:3000"]
+    volumes:
+      - grafana:/var/lib/grafana
+      - ./infra/helm/ilfa/files/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/helm/ilfa/files/ilfa.json:/var/lib/ilfa-dashboards/ilfa.json:ro
+volumes:
+  postgres: {}
+  redis: {}
+  s3: {}
+  prometheus: {}
+  grafana: {}

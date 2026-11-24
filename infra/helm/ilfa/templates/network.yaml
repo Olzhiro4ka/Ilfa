@@ -1,0 +1,38 @@
+{{- $root := . }}
+{{- $rules := dict
+  "api" (list "frontend" "prometheus")
+  "postgres" (list "init" "api" "worker" "exporter")
+  "s3" (list "init" "api" "worker")
+  "redis" (list "api" "worker")
+  "exporter" (list "prometheus")
+  "prometheus" (list "grafana")
+  "grafana" (list)
+  "frontend" (list) }}
+{{- range $name, $sources := $rules }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+spec:
+  podSelector:
+    matchLabels: {ilfa-component: {{ $name }}}
+  policyTypes: [Ingress]
+  {{- if and (eq $name "frontend") $root.Values.ingress.enabled }}
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $root.Values.ingress.controllerNamespace }}
+      ports: [{port: 8080, protocol: TCP}]
+  {{- else if $sources }}
+  ingress:
+    - from:
+      {{- range $sources }}
+        - podSelector:
+            matchLabels: {ilfa-component: {{ . }}}
+      {{- end }}
+  {{- else }}
+  ingress: []
+  {{- end }}
+{{- end }}
