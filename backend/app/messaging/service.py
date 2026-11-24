@@ -11,7 +11,7 @@ from app.jobs import Job, JobType
 from app.jobs.store import enqueue
 
 from .provider import TRANSITIONS, DemoProvider, Provider, ProviderEvent, Status
-from .templates import active_template
+from .templates import active_template, render
 
 MIN_RECENCY_DAYS = 180
 SCENARIO = "lapsed-first-visit"
@@ -227,8 +227,8 @@ async def send(
     reason = None
     patient = {"patient_id": message["patient_id"]}
     # The consent writer uses the same row lock, including before a consent row exists.
-    await connection.execute(
-        text("SELECT id FROM patients WHERE id = :patient_id FOR UPDATE"), patient
+    given_name = await connection.scalar(
+        text("SELECT given_name FROM patients WHERE id = :patient_id FOR UPDATE"), patient
     )
     granted = await connection.scalar(
         text("""
@@ -259,9 +259,13 @@ async def send(
             {"id": message_id, "reason": reason},
         )
     else:
-        for event in await provider.submit(
-            connection, message_id, record["template"]["rendered_text"]
-        ):
+        template = record["template"]
+        message_text = (
+            render(template, given_name or "")
+            if "greeting" in template["allowed_slots"]
+            else template["rendered_text"]
+        )
+        for event in await provider.submit(connection, message_id, message_text):
             await record_event(connection, event)
     await complete_if_drained(connection, campaign_id)
 

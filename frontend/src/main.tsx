@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Overview, Patients } from './Analytics'
 import { Imports } from './Imports'
@@ -30,10 +30,19 @@ function Brand() {
   </div>
 }
 
-function Login({ changed }: { changed: () => void }) {
+function ThemeToggle({ dark, toggle }: { dark: boolean; toggle: () => void }) {
+  return <button type="button" className="theme-toggle" aria-pressed={dark} onClick={toggle}>
+    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+      <path d="M20.8 15.1A9 9 0 0 1 8.9 3.2 9 9 0 1 0 20.8 15.1Z"/>
+    </svg>
+    Тёмная тема
+  </button>
+}
+
+function Login({ changed, theme }: { changed: () => void; theme: React.ReactNode }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>()
-  return <main className="login"><Brand/><Panel title="Вход в кабинет">
+  return <main className="login"><div className="login-heading"><Brand/>{theme}</div><Panel title="Вход в кабинет">
     <p>Выберите учётную запись для работы с общим демонстрационным набором.</p>
     <form onSubmit={async event => {
       event.preventDefault()
@@ -70,7 +79,7 @@ function Help({ session }: { session: Schema<'StaffSession'> }) {
   </>
 }
 
-function Workspace({ session, changed }: { session: Schema<'StaffSession'>; changed: () => void }) {
+function Workspace({ session, changed, theme }: { session: Schema<'StaffSession'>; changed: () => void; theme: React.ReactNode }) {
   const [section, setSection] = useState(currentSection)
   const [campaign, setCampaign] = useState(campaignParam)
   const [error, setError] = useState<unknown>()
@@ -120,7 +129,7 @@ function Workspace({ session, changed }: { session: Schema<'StaffSession'>; chan
     </aside>
     <main id="content">
       <header className="page-heading"><div><h1 ref={heading} tabIndex={-1}>{sections[section][0]}</h1><p>{sections[section][1]}</p></div>
-        <span className="demo">Демо-режим</span>
+        <div className="page-tools">{theme}{section !== 'campaigns' && <span className="demo">Демо-режим</span>}</div>
       </header>
       {section === 'overview' && <Overview employeeId={session.employee_id}/>}
       {section === 'imports' && <Imports canEdit={canEdit}/>}
@@ -138,13 +147,27 @@ function Workspace({ session, changed }: { session: Schema<'StaffSession'>; chan
 
 function App() {
   const [generation, setGeneration] = useState(0)
-  return <SessionGate key={generation} changed={() => setGeneration(value => value + 1)}/>
+  const [dark, setDark] = useState(() => {
+    const saved = localStorage.getItem('ilfa-theme')
+    return saved === 'dark' || (saved !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)
+  })
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+  }, [dark])
+
+  function toggleTheme() {
+    localStorage.setItem('ilfa-theme', dark ? 'light' : 'dark')
+    setDark(!dark)
+  }
+
+  return <SessionGate key={generation} changed={() => setGeneration(value => value + 1)}
+    theme={<ThemeToggle dark={dark} toggle={toggleTheme}/>}/>
 }
 
-function SessionGate({ changed }: { changed: () => void }) {
+function SessionGate({ changed, theme }: { changed: () => void; theme: React.ReactNode }) {
   const session = useResource(loadSession)
-  if (session.data) return <Workspace session={session.data} changed={changed}/>
-  if (session.error instanceof ApiError && session.error.status === 401) return <Login changed={changed}/>
+  if (session.data) return <Workspace session={session.data} changed={changed} theme={theme}/>
+  if (session.error instanceof ApiError && session.error.status === 401) return <Login changed={changed} theme={theme}/>
   return <main className="login"><Brand/>{session.loading && <p role="status">Проверяем подключение…</p>}
     <Problem error={session.error} retry={session.refresh}/></main>
 }
