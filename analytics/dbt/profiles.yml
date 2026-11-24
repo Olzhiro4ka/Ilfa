@@ -1,0 +1,13 @@
+ilfa:
+  target: snapshot
+  outputs:
+    snapshot:
+      type: postgres
+      host: "{{ env_var('ILFA_DBT_HOST', 'localhost') }}"
+      port: "{{ env_var('ILFA_DBT_PORT', '5432') | int }}"
+      user: "{{ env_var('ILFA_DBT_USER') }}"
+      password: "{{ env_var('ILFA_DBT_PASSWORD', '') }}"
+      dbname: "{{ env_var('ILFA_DBT_DATABASE') }}"
+      schema: "{{ env_var('ILFA_DBT_SCHEMA') }}"
+      sslmode: "{{ env_var('ILFA_DBT_SSLMODE', 'prefer') }}"
+      threads: 4

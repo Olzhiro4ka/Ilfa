@@ -1,6 +1,78 @@
 {
   "components": {
     "schemas": {
+      "Cohort": {
+        "properties": {
+          "as_of_date": {
+            "format": "date",
+            "title": "As Of Date",
+            "type": "string"
+          },
+          "cohort_month": {
+            "format": "date",
+            "title": "Cohort Month",
+            "type": "string"
+          },
+          "cohort_size": {
+            "title": "Cohort Size",
+            "type": "integer"
+          },
+          "horizon_days": {
+            "title": "Horizon Days",
+            "type": "integer"
+          },
+          "revenue": {
+            "pattern": "^-?[0-9]+\\.[0-9]{2}$",
+            "title": "Revenue",
+            "type": "string"
+          },
+          "revenue_per_patient": {
+            "pattern": "^-?[0-9]+\\.[0-9]{2}$",
+            "title": "Revenue Per Patient",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cohort_month",
+          "as_of_date",
+          "horizon_days",
+          "cohort_size",
+          "revenue",
+          "revenue_per_patient"
+        ],
+        "title": "Cohort",
+        "type": "object"
+      },
+      "Daily": {
+        "properties": {
+          "patient_count": {
+            "title": "Patient Count",
+            "type": "integer"
+          },
+          "revenue": {
+            "pattern": "^-?[0-9]+\\.[0-9]{2}$",
+            "title": "Revenue",
+            "type": "string"
+          },
+          "visit_count": {
+            "title": "Visit Count",
+            "type": "integer"
+          },
+          "visit_date": {
+            "format": "date",
+            "title": "Visit Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "visit_date",
+          "visit_count",
+          "patient_count",
+          "revenue"
+        ],
+        "title": "Daily",
+        "type": "object"
+      },
       "Error": {
         "properties": {
           "code": {
@@ -77,6 +149,115 @@
         "title": "ImportReference",
         "type": "object"
       },
+      "Membership": {
+        "properties": {
+          "reason_code": {
+            "title": "Reason Code",
+            "type": "string"
+          },
+          "segment_id": {
+            "$ref": "#/components/schemas/SegmentId"
+          }
+        },
+        "required": [
+          "segment_id",
+          "reason_code"
+        ],
+        "title": "Membership",
+        "type": "object"
+      },
+      "Monthly": {
+        "properties": {
+          "month": {
+            "format": "date",
+            "title": "Month",
+            "type": "string"
+          },
+          "revenue": {
+            "pattern": "^-?[0-9]+\\.[0-9]{2}$",
+            "title": "Revenue",
+            "type": "string"
+          },
+          "visit_count": {
+            "title": "Visit Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "month",
+          "visit_count",
+          "revenue"
+        ],
+        "title": "Monthly",
+        "type": "object"
+      },
+      "Overview": {
+        "properties": {
+          "ltv_cohorts": {
+            "items": {
+              "$ref": "#/components/schemas/Cohort"
+            },
+            "title": "Ltv Cohorts",
+            "type": "array"
+          },
+          "patient_count": {
+            "title": "Patient Count",
+            "type": "integer"
+          },
+          "revenue": {
+            "pattern": "^-?[0-9]+\\.[0-9]{2}$",
+            "title": "Revenue",
+            "type": "string"
+          },
+          "service_revenue": {
+            "items": {
+              "$ref": "#/components/schemas/ServiceRevenue"
+            },
+            "title": "Service Revenue",
+            "type": "array"
+          },
+          "snapshot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Snapshot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "visit_count": {
+            "title": "Visit Count",
+            "type": "integer"
+          },
+          "visits_daily": {
+            "items": {
+              "$ref": "#/components/schemas/Daily"
+            },
+            "title": "Visits Daily",
+            "type": "array"
+          },
+          "visits_monthly": {
+            "items": {
+              "$ref": "#/components/schemas/Monthly"
+            },
+            "title": "Visits Monthly",
+            "type": "array"
+          }
+        },
+        "required": [
+          "snapshot",
+          "visit_count",
+          "patient_count",
+          "revenue",
+          "visits_daily",
+          "visits_monthly",
+          "service_revenue",
+          "ltv_cohorts"
+        ],
+        "title": "Overview",
+        "type": "object"
+      },
       "Page_FileProgress_": {
         "properties": {
           "items": {
@@ -137,6 +318,244 @@
           "offset"
         ],
         "title": "Page[Progress]",
+        "type": "object"
+      },
+      "Page_VisitSummary_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/VisitSummary"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "exclusiveMinimum": 0.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "minimum": 0.0,
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "Page[VisitSummary]",
+        "type": "object"
+      },
+      "Patient": {
+        "properties": {
+          "first_visit_date": {
+            "format": "date",
+            "title": "First Visit Date",
+            "type": "string"
+          },
+          "frequency": {
+            "title": "Frequency",
+            "type": "integer"
+          },
+          "given_name": {
+            "title": "Given Name",
+            "type": "string"
+          },
+          "last_visit_date": {
+            "format": "date",
+            "title": "Last Visit Date",
+            "type": "string"
+          },
+          "memberships": {
+            "items": {
+              "$ref": "#/components/schemas/Membership"
+            },
+            "title": "Memberships",
+            "type": "array"
+          },
+          "monetary": {
+            "pattern": "^-?[0-9]+\\.[0-9]{2}$",
+            "title": "Monetary",
+            "type": "string"
+          },
+          "patient_id": {
+            "format": "uuid",
+            "title": "Patient Id",
+            "type": "string"
+          },
+          "possible_unfinished_stage": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Possible Unfinished Stage"
+          },
+          "recency_days": {
+            "title": "Recency Days",
+            "type": "integer"
+          },
+          "surname": {
+            "title": "Surname",
+            "type": "string"
+          }
+        },
+        "required": [
+          "patient_id",
+          "surname",
+          "given_name",
+          "first_visit_date",
+          "last_visit_date",
+          "recency_days",
+          "frequency",
+          "monetary",
+          "possible_unfinished_stage",
+          "memberships"
+        ],
+        "title": "Patient",
+        "type": "object"
+      },
+      "PatientDetail": {
+        "properties": {
+          "first_visit_date": {
+            "format": "date",
+            "title": "First Visit Date",
+            "type": "string"
+          },
+          "frequency": {
+            "title": "Frequency",
+            "type": "integer"
+          },
+          "given_name": {
+            "title": "Given Name",
+            "type": "string"
+          },
+          "last_visit_date": {
+            "format": "date",
+            "title": "Last Visit Date",
+            "type": "string"
+          },
+          "memberships": {
+            "items": {
+              "$ref": "#/components/schemas/Membership"
+            },
+            "title": "Memberships",
+            "type": "array"
+          },
+          "monetary": {
+            "pattern": "^-?[0-9]+\\.[0-9]{2}$",
+            "title": "Monetary",
+            "type": "string"
+          },
+          "patient_id": {
+            "format": "uuid",
+            "title": "Patient Id",
+            "type": "string"
+          },
+          "possible_unfinished_stage": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Possible Unfinished Stage"
+          },
+          "recency_days": {
+            "title": "Recency Days",
+            "type": "integer"
+          },
+          "snapshot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Snapshot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "surname": {
+            "title": "Surname",
+            "type": "string"
+          },
+          "visits": {
+            "$ref": "#/components/schemas/Page_VisitSummary_"
+          }
+        },
+        "required": [
+          "patient_id",
+          "surname",
+          "given_name",
+          "first_visit_date",
+          "last_visit_date",
+          "recency_days",
+          "frequency",
+          "monetary",
+          "possible_unfinished_stage",
+          "memberships",
+          "snapshot",
+          "visits"
+        ],
+        "title": "PatientDetail",
+        "type": "object"
+      },
+      "Patients": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Patient"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "exclusiveMinimum": 0.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "minimum": 0.0,
+            "title": "Offset",
+            "type": "integer"
+          },
+          "snapshot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Snapshot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "total": {
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset",
+          "snapshot"
+        ],
+        "title": "Patients",
         "type": "object"
       },
       "Progress": {
@@ -245,6 +664,170 @@
           "reason_counts"
         ],
         "title": "Report",
+        "type": "object"
+      },
+      "SegmentCount": {
+        "properties": {
+          "patient_count": {
+            "title": "Patient Count",
+            "type": "integer"
+          },
+          "reason_code": {
+            "title": "Reason Code",
+            "type": "string"
+          },
+          "segment_id": {
+            "$ref": "#/components/schemas/SegmentId"
+          }
+        },
+        "required": [
+          "segment_id",
+          "reason_code",
+          "patient_count"
+        ],
+        "title": "SegmentCount",
+        "type": "object"
+      },
+      "SegmentId": {
+        "enum": [
+          "new",
+          "repeat_high_revenue",
+          "one_time",
+          "long_absent"
+        ],
+        "title": "SegmentId",
+        "type": "string"
+      },
+      "Segments": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SegmentCount"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "exclusiveMinimum": 0.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "minimum": 0.0,
+            "title": "Offset",
+            "type": "integer"
+          },
+          "snapshot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Snapshot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "total": {
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset",
+          "snapshot"
+        ],
+        "title": "Segments",
+        "type": "object"
+      },
+      "ServiceRevenue": {
+        "properties": {
+          "line_count": {
+            "title": "Line Count",
+            "type": "integer"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "string"
+          },
+          "revenue": {
+            "pattern": "^-?[0-9]+\\.[0-9]{2}$",
+            "title": "Revenue",
+            "type": "string"
+          },
+          "service_name": {
+            "title": "Service Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service_name",
+          "line_count",
+          "quantity",
+          "revenue"
+        ],
+        "title": "ServiceRevenue",
+        "type": "object"
+      },
+      "Snapshot": {
+        "properties": {
+          "as_of_date": {
+            "format": "date",
+            "title": "As Of Date",
+            "type": "string"
+          },
+          "published_at": {
+            "format": "date-time",
+            "title": "Published At",
+            "type": "string"
+          },
+          "source_captured_at": {
+            "format": "date-time",
+            "title": "Source Captured At",
+            "type": "string"
+          },
+          "version": {
+            "format": "uuid",
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "as_of_date",
+          "source_captured_at",
+          "published_at"
+        ],
+        "title": "Snapshot",
+        "type": "object"
+      },
+      "VisitSummary": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "revenue": {
+            "pattern": "^-?[0-9]+\\.[0-9]{2}$",
+            "title": "Revenue",
+            "type": "string"
+          },
+          "visit_date": {
+            "format": "date",
+            "title": "Visit Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "visit_date",
+          "revenue"
+        ],
+        "title": "VisitSummary",
         "type": "object"
       }
     }
@@ -1091,6 +1674,419 @@
         "tags": [
           "imports"
         ]
+      }
+    },
+    "/api/v1/overview": {
+      "get": {
+        "operationId": "overview_api_v1_overview_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Overview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Overview"
+      }
+    },
+    "/api/v1/patients": {
+      "get": {
+        "operationId": "patients_api_v1_patients_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "segment_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/SegmentId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Segment Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Patients"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Patients"
+      }
+    },
+    "/api/v1/patients/{patient_id}": {
+      "get": {
+        "operationId": "patient_api_v1_patients__patient_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "patient_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Patient Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Patient"
+      }
+    },
+    "/api/v1/segments": {
+      "get": {
+        "operationId": "segments_api_v1_segments_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Segments"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Segments"
       }
     },
     "/api/v1/session": {

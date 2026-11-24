@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteError
 
+from app.analytics.api import router as analytics_router
 from app.core.auth import Role, require_role
 from app.db.database import check_revision
 from app.ingestion.api import router as imports_router
@@ -95,3 +96,4 @@ async def storage_error(request: Request, exc: StorageUnavailable):
 
 
 app.include_router(imports_router, responses={409: {"model": Error}, 413: {"model": Error}})
+app.include_router(analytics_router)
