@@ -1,0 +1,44 @@
+upstream ilfa_api {
+    zone ilfa_api 64k;
+    resolver ${ILFA_DNS} valid=2s ipv6=off;
+    server ${ILFA_API_UPSTREAM}:8000 resolve;
+}
+
+server {
+    listen 8080;
+    server_tokens off;
+    access_log off;
+    root /usr/share/nginx/html;
+    client_max_body_size 65m;
+
+    location = /_staff {
+        internal;
+        ${ILFA_AUTH_LOCATION}
+    }
+
+    # A callback uses the separate provider identity enforced by the API.
+    location = /api/v1/provider-events/demo {
+        return 404;
+    }
+    location /api/v1/ {
+        auth_request /_staff;
+        ${ILFA_ROLE_DIRECTIVE}
+        proxy_set_header Authorization "Bearer ${ILFA_PROXY_TOKEN}";
+        proxy_set_header Host $host;
+        proxy_connect_timeout 2s;
+        proxy_next_upstream error timeout http_502 http_503 http_504;
+        proxy_next_upstream_tries 2;
+        proxy_pass http://ilfa_api;
+    }
+    location / {
+        auth_request /_staff;
+        try_files $uri $uri/ /index.html;
+    }
+}
+
+server {
+    listen 8081;
+    access_log off;
+    location = /health/live { return 200 "ok\n"; }
+    location = /health/ready { return 200 "ready\n"; }
+}

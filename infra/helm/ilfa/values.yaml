@@ -1,0 +1,34 @@
+images:
+  backend: ilfa-backend:local
+  frontend: ilfa-frontend:local
+imagePullSecrets: []
+existingSecret: ilfa-runtime
+storage:
+  className: local-path
+  node: ""
+postgresSize: 10Gi
+redisSize: 2Gi
+s3Size: 20Gi
+observability:
+  enabled: false
+  prometheusSize: 5Gi
+  grafanaSize: 2Gi
+ingress:
+  enabled: false
+  # local is limited to an unpublished ClusterIP and kubectl port-forward.
+  className: traefik
+  host: ""
+  tlsSecret: ""
+  authHost: ""
+  controllerNamespace: kube-system
+resources:
+  api: {requests: {cpu: 100m, memory: 192Mi}, limits: {cpu: 1500m, memory: 768Mi}}
+  worker: {requests: {cpu: 250m, memory: 512Mi}, limits: {cpu: "2", memory: 1536Mi}}
+  frontend: {requests: {cpu: 50m, memory: 32Mi}, limits: {cpu: 250m, memory: 128Mi}}
+  postgres: {requests: {cpu: 200m, memory: 256Mi}, limits: {cpu: "1", memory: 768Mi}}
+  redis: {requests: {cpu: 50m, memory: 64Mi}, limits: {cpu: 500m, memory: 256Mi}}
+  s3: {requests: {cpu: 100m, memory: 512Mi}, limits: {cpu: 1500m, memory: 768Mi}}
+  init: {requests: {cpu: 100m, memory: 192Mi}, limits: {cpu: "1", memory: 768Mi}}
+  exporter: {requests: {cpu: 50m, memory: 128Mi}, limits: {cpu: 500m, memory: 384Mi}}
+  prometheus: {requests: {cpu: 100m, memory: 256Mi}, limits: {cpu: "1", memory: 768Mi}}
+  grafana: {requests: {cpu: 100m, memory: 128Mi}, limits: {cpu: 500m, memory: 512Mi}}

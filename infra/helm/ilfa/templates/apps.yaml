@@ -1,0 +1,128 @@
+{{- $root := . }}
+{{- range $name := list "api" "worker" "frontend" }}
+{{- $frontend := eq $name "frontend" }}
+{{- $api := eq $name "api" }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+spec:
+  replicas: {{ ternary 2 1 (or $api $frontend) }}
+  {{- if or $api $frontend }}
+  strategy:
+    rollingUpdate: {maxSurge: 0, maxUnavailable: 1}
+  {{- end }}
+  selector:
+    matchLabels: {ilfa-component: {{ $name }}}
+  template:
+    metadata:
+      labels: {ilfa-component: {{ $name }}}
+    spec:
+      {{- include "ilfa.pod" $root | nindent 6 }}
+      {{- if or $api $frontend }}
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels: {ilfa-component: {{ $name }}}
+              topologyKey: kubernetes.io/hostname
+      {{- end }}
+      {{- if not $frontend }}
+      initContainers:
+        - name: dependencies
+          image: {{ $root.Values.images.backend | quote }}
+          args: [wait]
+          resources: {{ toJson $root.Values.resources.init }}
+          {{- include "ilfa.appEnv" (dict "root" $root "keys" (list "DATABASE_URL" "AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY")) | nindent 10 }}
+      {{- end }}
+      containers:
+        - name: {{ $name }}
+          image: {{ ternary $root.Values.images.frontend $root.Values.images.backend $frontend | quote }}
+          resources: {{ toJson (index $root.Values.resources $name) }}
+          {{- if $frontend }}
+          env:
+            - {name: ILFA_AUTH_MODE, value: {{ ternary "external" "local" $root.Values.ingress.enabled }}}
+            {{- if $root.Values.ingress.enabled }}
+            - name: ILFA_AUTH_HOST
+              value: {{ required "ingress.authHost is required" $root.Values.ingress.authHost | quote }}
+            {{- end }}
+            - name: ILFA_API_UPSTREAM
+              value: {{ printf "api-replicas.%s.svc.cluster.local" $root.Release.Namespace | quote }}
+            - name: ILFA_PROXY_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $root.Values.existingSecret }}
+                  key: ILFA_PROXY_TOKEN
+          ports: [{containerPort: 8080}, {containerPort: 8081}]
+          {{- include "ilfa.probes" 8081 | nindent 10 }}
+          {{- else }}
+          args: [{{ $name }}]
+          {{- include "ilfa.appEnv" (dict "root" $root "keys" (list "DATABASE_URL" "AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY" "ILFA_PROXY_TOKEN" "ILFA_DEMO_PROVIDER_TOKEN" "ILFA_PUBLIC_ORIGIN")) | nindent 10 }}
+          {{- if $api }}
+          ports: [{containerPort: 8000}]
+          lifecycle:
+            preStop:
+              exec: {command: ["sleep", "5"]}
+          {{- include "ilfa.probes" 8000 | nindent 10 }}
+          {{- else }}
+          livenessProbe:
+            exec: {command: ["sh", "-c", "kill -0 1"]}
+          {{- end }}
+          {{- end }}
+{{- if or $api $frontend }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+spec:
+  selector: {ilfa-component: {{ $name }}}
+  ports: [{port: {{ ternary 8000 8080 $api }}}]
+{{- end }}
+{{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api-replicas
+spec:
+  clusterIP: None
+  selector: {ilfa-component: api}
+  ports: [{port: 8000}]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: api
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {ilfa-component: api}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ilfa-init-{{ .Release.Revision }}
+spec:
+  activeDeadlineSeconds: 600
+  ttlSecondsAfterFinished: 3600
+  backoffLimit: 6
+  template:
+    metadata:
+      labels: {ilfa-component: init}
+    spec:
+      {{- include "ilfa.pod" . | nindent 6 }}
+      restartPolicy: OnFailure
+      initContainers:
+        - name: migrate
+          image: {{ .Values.images.backend | quote }}
+          args: [migrate]
+          resources: {{ toJson .Values.resources.init }}
+          {{- include "ilfa.appEnv" (dict "root" . "keys" (list "DATABASE_URL")) | nindent 10 }}
+      containers:
+        - name: bucket
+          image: {{ .Values.images.backend | quote }}
+          args: [bucket]
+          resources: {{ toJson .Values.resources.init }}
+          {{- include "ilfa.appEnv" (dict "root" . "keys" (list "AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY")) | nindent 10 }}

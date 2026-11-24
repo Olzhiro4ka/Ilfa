@@ -1,0 +1,117 @@
+{{- if .Values.observability.enabled }}
+{{- $root := . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus
+data:
+  prometheus.yml: |
+{{ include "ilfa.prometheusConfig" . | indent 4 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana
+data:
+  datasource.yaml: |
+{{ .Files.Get "files/provisioning/datasources/prometheus.yaml" | indent 4 }}
+  dashboard.yaml: |
+{{ .Files.Get "files/provisioning/dashboards/ilfa.yaml" | indent 4 }}
+  ilfa.json: |
+{{ .Files.Get "files/ilfa.json" | indent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: exporter
+spec:
+  selector:
+    matchLabels: {ilfa-component: exporter}
+  template:
+    metadata:
+      labels: {ilfa-component: exporter}
+    spec:
+      {{- include "ilfa.pod" . | nindent 6 }}
+      containers:
+        - name: exporter
+          image: {{ .Values.images.backend | quote }}
+          args: [metrics]
+          resources: {{ toJson .Values.resources.exporter }}
+          {{- include "ilfa.appEnv" (dict "root" . "keys" (list "DATABASE_URL")) | nindent 10 }}
+---
+{{- $prometheus := dict "image" "prom/prometheus:v3.5.1" "port" 9090 "user" 65534 "path" "/prometheus" "size" .Values.observability.prometheusSize }}
+{{- $grafana := dict "image" "grafana/grafana:12.3.4" "port" 3000 "user" 472 "path" "/var/lib/grafana" "size" .Values.observability.grafanaSize }}
+{{- range $name, $config := dict "prometheus" $prometheus "grafana" $grafana }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+spec:
+  serviceName: {{ $name }}
+  replicas: 1
+  selector:
+    matchLabels: {ilfa-component: {{ $name }}}
+  template:
+    metadata:
+      labels:
+        ilfa-component: {{ $name }}
+      annotations:
+        {{- if eq $name "prometheus" }}
+        checksum/provisioning: {{ include "ilfa.prometheusConfig" $root | sha256sum }}
+        {{- else }}
+        checksum/provisioning: {{ toJson ($root.Files.Glob "files/**") | sha256sum }}
+        {{- end }}
+    spec:
+      {{- include "ilfa.pod" $root | nindent 6 }}
+      securityContext: {runAsUser: {{ $config.user }}, fsGroup: {{ $config.user }}}
+      {{- if $root.Values.storage.node }}
+      nodeSelector:
+        kubernetes.io/hostname: {{ $root.Values.storage.node | quote }}
+      {{- end }}
+      containers:
+        - name: {{ $name }}
+          image: {{ $config.image }}
+          resources: {{ toJson (index $root.Values.resources $name) }}
+          ports: [{containerPort: {{ $config.port }}}]
+          {{- if eq $name "prometheus" }}
+          args: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=7d"]
+          {{- else }}
+          env:
+            - {name: GF_AUTH_ANONYMOUS_ENABLED, value: "false"}
+            - {name: GF_USERS_ALLOW_SIGN_UP, value: "false"}
+            - name: GF_SECURITY_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: {{ $root.Values.existingSecret }}, key: GRAFANA_PASSWORD}
+          {{- end }}
+          volumeMounts:
+            - {name: data, mountPath: {{ $config.path }}}
+            {{- if eq $name "prometheus" }}
+            - {name: config, mountPath: /etc/prometheus}
+            {{- else }}
+            - {name: config, mountPath: /etc/grafana/provisioning/datasources/prometheus.yaml, subPath: datasource.yaml}
+            - {name: config, mountPath: /etc/grafana/provisioning/dashboards/ilfa.yaml, subPath: dashboard.yaml}
+            - {name: config, mountPath: /var/lib/ilfa-dashboards/ilfa.json, subPath: ilfa.json}
+            {{- end }}
+      volumes:
+        - name: config
+          configMap: {name: {{ $name }}}
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        storageClassName: {{ $root.Values.storage.className | quote }}
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: {storage: {{ $config.size }}}
+---
+{{- end }}
+{{- range $name, $port := dict "exporter" 8000 "grafana" 3000 "prometheus" 9090 }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+spec:
+  selector: {ilfa-component: {{ $name }}}
+  ports: [{port: {{ $port }}}]
+---
+{{- end }}
+{{- end }}
