@@ -302,7 +302,7 @@ test('рабочие экраны в четырёх размерах и недо
   const gallery = process.env.ILFA_SCREENSHOTS_DIR
   if (gallery) await mkdir(gallery, { recursive: true })
   const screens = [
-    ['overview', 'Обзор', 'Опубликованный срез'],
+    ['overview', 'Обзор', 'Результат недавней рассылки'],
     ['imports', 'Данные и импорт', 'Завершено с ошибками'],
     ['patients', 'Пациенты и сегменты', 'Последний визит'],
     ['campaigns', 'Рассылки', 'Черновик'],

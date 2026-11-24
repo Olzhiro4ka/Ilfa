@@ -187,7 +187,11 @@ def test_campaign_lifecycle(integration, monkeypatch):
         "FIRST_VISIT_TOO_RECENT": 1,
         "NOT_EXACTLY_ONE_VISIT": 1,
     }
-    approved = ok(client.post(path + "/approve"))
+    ok(client.patch(path, json={"expected_revision": created["revision"], "control_percent": 25, "window_days": 30}))
+    stale = client.post(path + "/approve", json={"review_token": preview["review_token"]})
+    assert stale.status_code == 409
+    preview = ok(client.post(path + "/preview"))
+    approved = ok(client.post(path + "/approve", json={"review_token": preview["review_token"]}))
     assert approved["approved_by"] == "operator-demo" and approved["approved_at"]
     assert approved["template"] == preview["template"]
 
@@ -220,6 +224,19 @@ def test_campaign_lifecycle(integration, monkeypatch):
                 .all()
             )
         assert len(queued) == 3
+        interrupted = next(row for row in queued if row["payload"]["message_id"] == str(message_ids[0]))
+
+        class InterruptedDemoProvider(DemoProvider):
+            async def submit(self, connection, idempotency_key, body):
+                await super().submit(connection, idempotency_key, body)
+                raise RuntimeError("interrupted after provider submission")
+
+        with pytest.raises(RuntimeError, match="interrupted after provider submission"):
+            async with db.begin() as connection:
+                await service.send(connection, message_ids[0], InterruptedDemoProvider(), job_id=interrupted["id"])
+        async with db.connect() as connection:
+            assert await connection.scalar(text("SELECT count(*) FROM demo_submissions")) == 0
+
         handlers = messaging_handlers()
         redis_url = os.getenv("MESSAGING_TEST_REDIS_URL")
         if redis_url:

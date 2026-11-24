@@ -37,6 +37,23 @@ function Trend({ title, points }: { title: string; points: { period: string; day
 const loadRecentImports = (signal: AbortSignal) => api('/api/v1/imports', 'get', { query: { limit: 3 }, signal })
 const loadRecentCampaigns = (signal: AbortSignal) => api('/api/v1/campaigns', 'get', { query: { limit: 3 }, signal })
 
+function DeliverySummary({ id }: { id: string }) {
+  const load = useCallback((signal: AbortSignal) => api('/api/v1/campaigns/{campaign_id}/results', 'get', {
+    params: { campaign_id: id }, signal,
+  }), [id])
+  const results = useResource(load, poll)
+  return <Content value={results}>{data => <div className="notice">
+    <strong>Результат недавней рассылки</strong>
+    <dl className="facts">
+      <div><dt>Принято провайдером</dt><dd>{number.format(data.message_status_counts.accepted ?? 0)}</dd></div>
+      <div><dt>Доставлено</dt><dd>{number.format(data.delivered)}</dd></div>
+      <div><dt>Ошибка</dt><dd>{number.format(data.message_status_counts.failed ?? 0)}</dd></div>
+      <div><dt>Результат неизвестен</dt><dd>{number.format(data.message_status_counts.unknown ?? 0)}</dd></div>
+    </dl>
+    <a href={`#messages?campaign=${encodeURIComponent(id)}`}>Открыть результаты</a>
+  </div>}</Content>
+}
+
 function Activity() {
   const imports = useResource(loadRecentImports, poll)
   const campaigns = useResource(loadRecentCampaigns, poll)
@@ -46,18 +63,22 @@ function Activity() {
         key: item.import_id, cells: [time(item.created_at), label(item.status), label(item.analytics_state)],
       }))}/>
       : <Empty>События появятся после загрузки первого XLS.</Empty>}</Content><a href="#imports">Все импорты →</a></Panel>
-    <Panel title="Последние рассылки"><Content value={campaigns}>{data => data.length
-      ? <Table headings={['Создана', 'Состояние']} rows={data.map(item => ({
+    <Panel title="Последние рассылки"><Content value={campaigns}>{data => {
+      const latest = data.find(item => item.started_at)
+      return data.length ? <>
+        <Table headings={['Создана', 'Состояние']} rows={data.map(item => ({
         key: item.id, cells: [<a href={`#${item.started_at ? 'messages' : 'campaigns'}?campaign=${item.id}`}>{time(item.created_at)}</a>,
           item.status === 'completed' ? 'Обработка завершена' : label(item.status)],
-      }))}/>
-      : <Empty>Подготовьте первую рассылку после проверки аудитории.</Empty>}</Content><a href="#campaigns">Все рассылки →</a></Panel>
+        }))}/>
+        {latest && <DeliverySummary id={latest.id}/>}
+      </> : <Empty>Подготовьте первую рассылку после проверки аудитории.</Empty>
+    }}</Content><a href="#campaigns">Все рассылки →</a></Panel>
   </div>
 }
 
 export function Overview({ employeeId }: { employeeId?: string | null }) {
   const overview = useResource(loadOverview, poll)
-  const segments = useResource(loadSegments)
+  const segments = useResource(loadSegments, poll)
   const preferenceKey = employeeId ? `ilfa.chart-period.${employeeId}` : undefined
   const [monthly, setMonthly] = useState(() => {
     try { return !preferenceKey || localStorage.getItem(preferenceKey) !== 'daily' } catch { return true }
@@ -116,7 +137,7 @@ function PatientHistory({ id, canEdit }: { id: string; canEdit: boolean }) {
   const load = useCallback((signal: AbortSignal) => api('/api/v1/patients/{patient_id}', 'get', {
     params: { patient_id: id }, query: { limit: pageSize, offset }, signal,
   }), [id, offset])
-  const value = useResource(load)
+  const value = useResource(load, poll)
   return <Panel title="Карточка пациента"><Content value={value}>{data => <>
     <p>{data.surname} {data.given_name} · Срез от {date(data.snapshot?.as_of_date)}</p>
     <dl className="facts"><div><dt>Согласие на связь</dt><dd>{data.messaging_consent == null
@@ -161,7 +182,7 @@ export function Patients({ canEdit }: { canEdit: boolean }) {
   const load = useCallback((signal: AbortSignal) => api('/api/v1/patients', 'get', {
     query: { segment_id: segment || undefined, offset, limit: pageSize, search: search || undefined }, signal,
   }), [segment, offset, search])
-  const value = useResource(load)
+  const value = useResource(load, poll)
   return <>
     <Panel title="Список пациентов">
       <form className="actions" onSubmit={event => {
