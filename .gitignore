@@ -10,3 +10,5 @@ __pycache__/
 !tests/fixtures/synthetic/*.xls
 !tests/fixtures/synthetic/*.xlsx
 *.bundle
+anonymized.so3ZPd/
+vps/
