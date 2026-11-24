@@ -89,7 +89,7 @@ jobs:
       ((github.event_name == 'push' && needs.checks.result == 'success' && needs.publish.result == 'success') ||
        github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     environment:
       name: demo
       url: ${{ vars.DEMO_URL }}

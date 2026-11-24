@@ -143,7 +143,7 @@ PY
     export KUBECONFIG=/etc/ilfa/demo.kubeconfig
     namespace=demo release=ilfa-app
     exec 9>/var/lock/ilfa-demo.lock
-    flock -x 9
+    flock -x -w 300 9
     test "$(helm version --template '{{.Version}}')" = v3.17.3
     cd /opt/ilfa/repository
     git fetch origin main --tags --quiet
