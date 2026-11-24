@@ -204,7 +204,7 @@ def test_campaign_lifecycle(integration, monkeypatch):
     assert len(listed) == 3
     revoke = next(row for row in listed if row["id"] == str(UUID(int=105)))
     consent(revoke["patient_id"], False)
-    assert ok(client.post(path + "/preview")) == preview
+    assert ok(client.post(path + "/preview")) == {**preview, "review_token": None}
 
     async def drain():
         async with db.connect() as connection:

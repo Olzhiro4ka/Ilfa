@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import text
 
+from app.core.audit import record_action
 from app.jobs import JobType, enqueue
 
 from .storage import MAX_FILE_BYTES, MAX_FILES_PER_REQUEST
@@ -97,15 +98,28 @@ class ImportService:
         self.engine = engine
         self.storage = storage
 
-    async def create(self, origin: str) -> UUID:
+    async def create(self, origin: str, actor: str | None = None, creation_key: UUID | None = None) -> UUID:
         import_id = uuid4()
         async with self.engine.begin() as connection:
-            await connection.execute(
+            created = await connection.scalar(
                 text("""
-                INSERT INTO imports (id, origin, source_system) VALUES (:id, :origin, :source)
-            """),
-                {"id": import_id, "origin": origin, "source": SOURCE_SYSTEM},
+                INSERT INTO imports (id, origin, source_system, created_by, creation_key)
+                VALUES (:id, :origin, :source, :actor, :key)
+                ON CONFLICT (creation_key) DO NOTHING
+                RETURNING id
+                """),
+                {"id": import_id, "origin": origin, "source": SOURCE_SYSTEM, "actor": actor, "key": creation_key},
             )
+            if created is None:
+                prior = await connection.scalar(
+                    text("SELECT id FROM imports WHERE creation_key = :key AND created_by IS NOT DISTINCT FROM :actor"),
+                    {"key": creation_key, "actor": actor},
+                )
+                if prior is None:
+                    raise ImportErrorResponse(409, "creation_key_conflict", "Ключ создания уже использован")
+                return prior
+            if actor:
+                await record_action(connection, actor, "import.create", import_id)
         return import_id
 
     async def upload(self, import_id: UUID, uploads: list[Upload]):
@@ -178,7 +192,7 @@ class ImportService:
         if batch["status"] != "uploading":
             raise ImportErrorResponse(409, "import_closed", "Пачка уже закрыта")
 
-    async def finalize(self, import_id: UUID):
+    async def finalize(self, import_id: UUID, actor: str | None = None):
         async with self.engine.begin() as connection:
             batch = await lock_batch(connection, import_id)
             if batch["status"] != "uploading":
@@ -212,6 +226,8 @@ class ImportService:
                 )
             else:
                 await finish_batch(connection, import_id)
+            if actor:
+                await record_action(connection, actor, "import.finalize", import_id)
 
     async def get(self, import_id: UUID):
         async with self.engine.connect() as connection:

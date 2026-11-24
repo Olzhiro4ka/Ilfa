@@ -8,8 +8,9 @@ import tempfile
 import threading
 import time
 from datetime import datetime, timezone
+from http.cookiejar import CookieJar
 from pathlib import Path
-from urllib.request import Request, urlopen
+from urllib.request import HTTPCookieProcessor, Request, build_opener
 from uuid import UUID, uuid4
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -82,9 +83,12 @@ def sql(query):
     ).stdout.strip()
 
 
+opener = build_opener(HTTPCookieProcessor(CookieJar()))
+
+
 def request(path, *, method="GET", body=None, headers=None):
     started = time.monotonic()
-    with urlopen(
+    with opener.open(
         Request(
             args.origin + path,
             method=method,
@@ -112,7 +116,7 @@ def accept_import(files):
     assert request(
         "/api/v1/session",
         headers={"Authorization": "Bearer bogus", "X-Ilfa-Role": "admin"},
-    ) == {"role": "operator"}
+    )["role"] == "operator"
     batch_id = UUID(request("/api/v1/imports", method="POST")["import_id"])
     path = f"/api/v1/imports/{batch_id}"
     boundary = uuid4().hex
@@ -317,40 +321,8 @@ def json_request(path, body=None, method="POST"):
 
 def campaign_flow():
     with tempfile.TemporaryDirectory(prefix="ilfa-synthetic-") as directory:
-        image = run(
-            [
-                "docker",
-                "inspect",
-                "--format",
-                "{{.Image}}",
-                run(compose + ["ps", "-q", "api"], capture_output=True, text=True).stdout.strip(),
-            ],
-            capture_output=True,
-            text=True,
-        ).stdout.strip()
-        run(
-            [
-                "docker",
-                "run",
-                "--rm",
-                "--user",
-                "0",
-                "--entrypoint",
-                "uv",
-                "-v",
-                f"{ROOT}:/repo:ro",
-                "-v",
-                f"{directory}:/output",
-                image,
-                "run",
-                "--no-project",
-                "--with",
-                "xlwt==1.3.0",
-                "python",
-                "/repo/scripts/demo/generate.py",
-                "/output",
-            ]
-        )
+        run(["uv", "run", "--no-project", "--with", "xlwt==1.3.0",
+             str(ROOT / "scripts/demo/generate.py"), directory])
         files = sorted(Path(directory).glob("patient-*.xls"))
         for offset in range(0, len(files), 8):
             import_started = time.monotonic()
@@ -377,7 +349,7 @@ def campaign_flow():
         preview = json_request(path + "/preview")
         assert preview["assignments"]["treatment"] == 25
         # Consent revocation after approval must prevent submission.
-        json_request(path + "/approve")
+        json_request(path + "/approve", {"review_token": preview["review_token"]})
         revoked = patients[-1]["patient_id"]
         json_request(f"/api/v1/patients/{revoked}/messaging-consent", {"granted": False}, "PUT")
         run(compose + ["stop", "worker"], stdout=subprocess.DEVNULL)
@@ -528,25 +500,19 @@ def check_smoke():
 
 
 def seed_view():
-    if request("/api/v1/imports")["total"] == 0:
-        check_smoke()
-    if request("/api/v1/campaigns"):
+    if request("/api/v1/imports")["total"] or request("/api/v1/campaigns"):
+        print("Existing workspace retained. Synthetic seed skipped.")
         return
-    patients = request("/api/v1/patients?segment_id=long_absent")["items"]
-    assert patients, "Seed requires a published synthetic segment"
-    patient = patients[0]["patient_id"]
-    json_request(f"/api/v1/patients/{patient}/messaging-consent", {"granted": True}, "PUT")
-    campaign = json_request("/api/v1/campaigns", {"control_percent": 0, "window_days": 30})
-    path = f"/api/v1/campaigns/{campaign['id']}"
-    assert json_request(path + "/preview")["assignments"]["treatment"] >= 1
-    json_request(path + "/approve")
-    json_request(path + "/start")
-    eventually(lambda: request(path)["status"] == "completed")
-    print("Quick-view synthetic import, snapshot and demo campaign prepared")
+    check_smoke()
+    print("Synthetic XLS and analytics snapshot prepared.")
 
 
 started = time.monotonic()
 sampler = threading.Thread(target=sample_memory, daemon=True)
+assert request(
+    "/api/v1/session/demo-login", method="POST", body=b'{"employee_id":"local-operator"}',
+    headers={"Content-Type": "application/json"},
+)["role"] == "operator"
 sampler.start()
 if args.seed:
     seed_view()

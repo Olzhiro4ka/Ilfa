@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-writer = runpy.run_path("/repo/tests/fixtures/synthetic/generate.py")
+writer = runpy.run_path(str(Path(__file__).resolve().parents[2] / "tests/fixtures/synthetic/generate.py"))
 writer["create"].__globals__["ROOT"] = Path(sys.argv[1])
 output = Path(sys.argv[1])
 output.mkdir(parents=True, exist_ok=True)

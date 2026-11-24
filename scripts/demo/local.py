@@ -70,17 +70,86 @@ def up(path, project):
                 time.sleep(0.5)
     run(command + ["up", "-d", "--build", "--wait", "--wait-timeout", "300"], env=env)
     # Check both production frontend and protected API through the same origin.
-    from urllib.request import urlopen
+    from urllib.request import Request, urlopen
 
     origin = values(path)["ILFA_PUBLIC_ORIGIN"]
-    with urlopen(origin + "/api/v1/session", timeout=10) as response:
-        assert json.load(response) == {"role": "operator"}
+    request = Request(
+        origin + "/api/v1/session/demo-login", data=b'{"employee_id":"local-operator"}',
+        headers={"Origin": origin, "Content-Type": "application/json"},
+    )
+    with urlopen(request, timeout=10) as response:
+        assert json.load(response)["role"] == "operator"
     print(f"Cabinet ready: {origin} (LOCAL operator authorization; DEMO delivery)", flush=True)
+
+
+STATE_TABLES = (
+    "patients", "visits", "visit_services", "imports", "import_files", "import_source_files",
+    "analytics_snapshot", "campaigns", "campaign_audience", "messaging_consents",
+    "messages", "message_provider_events", "staff_audit",
+)
+
+OBJECT_FINGERPRINT = """
+import hashlib
+from app.ingestion.storage import S3Storage
+store = S3Storage()
+objects = store.client.get_paginator('list_objects_v2')
+sha = hashlib.sha256()
+for page in objects.paginate(Bucket=store.bucket):
+    for item in page.get('Contents', []):
+        key = item['Key']
+        with store.client.get_object(Bucket=store.bucket, Key=key)['Body'] as body:
+            sha.update(key.encode() + b':' + hashlib.sha256(body.read()).digest())
+print(sha.hexdigest())
+"""
+
+
+def state_fingerprint(command, env):
+    query = " UNION ALL ".join(
+        f"SELECT '{table}', count(*), md5(coalesce(string_agg(to_jsonb(entry)::text, "
+        f"',' ORDER BY to_jsonb(entry)::text), '')) FROM {table} entry" for table in STATE_TABLES
+    )
+    postgres = run(command + [
+        "exec", "-T", "postgres", "psql", "-v", "ON_ERROR_STOP=1", "-U", "ilfa", "-d", "ilfa", "-XAtc", query,
+    ], env=env, capture_output=True, text=True).stdout
+    objects = run(command + [
+        "exec", "-T", "api", "python", "-c", OBJECT_FINGERPRINT,
+    ], env=env, capture_output=True, text=True).stdout
+    assert "visits|2|" in postgres and "campaigns|0|" not in postgres
+    return postgres, objects
+
+
+def verify_persistence(command, env, path, project, directory):
+    before = state_fingerprint(command, env)
+    run(command + ["stop"], env=env)
+    up(path, project)
+    assert state_fingerprint(command, env) == before
+    run(command + ["restart", "postgres", "s3", "redis", "api", "worker", "frontend"], env=env)
+    run(command + ["up", "-d", "--wait", "--force-recreate", "api", "worker", "frontend"], env=env)
+    assert state_fingerprint(command, env) == before
+    print("PostgreSQL records and S3 object hashes match after stop/start, restart and recreation", flush=True)
+
+    run(command + ["stop"], env=env)
+    run(command + ["up", "-d", "--wait", "postgres"], env=env)
+    archived = Path(directory) / "backup"
+    script = ROOT / "scripts/demo/backup.py"
+    run([sys.executable, str(script), "backup", "--env-file", str(path), "--project", project, str(archived)], env=env)
+    restored = "ilfa-restore-" + uuid4().hex[:12]
+    restore_path = Path(directory) / "restore.env"
+    generate(restore_path, free_port(0))
+    restore_command, restore_env = compose(restore_path, restored)
+    try:
+        run([sys.executable, str(script), "restore", "--env-file", str(restore_path),
+             "--project", restored, str(archived)], env=restore_env)
+        up(restore_path, restored)
+        assert state_fingerprint(restore_command, restore_env) == before
+        print("PostgreSQL and S3 backup restored and verified in a separate Compose project", flush=True)
+    finally:
+        run(restore_command + ["down", "-v", "--remove-orphans"], env=restore_env)
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["start", "status", "stop", "check", "reset"])
+    parser.add_argument("action", choices=["start", "status", "stop", "check", "reset", "seed"])
     action = parser.parse_args().action
     for executable in ["docker", "openssl"]:
         if not shutil.which(executable):
@@ -94,7 +163,7 @@ def main():
         ) from None
     STATE.mkdir(mode=0o700, exist_ok=True)
     STATE.chmod(0o700)
-    if action in {"start", "stop", "reset"}:
+    if action in {"start", "stop", "reset", "seed"}:
         lock = (STATE / "lifecycle.lock").open("a")
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -104,15 +173,27 @@ def main():
             ) from None
     path = STATE / "runtime.env"
     project_file = STATE / "project"
-    if not project_file.exists() and action != "check":
-        project_file.write_text("ilfa-local-" + secrets.token_hex(4))
-    project = project_file.read_text().strip() if action != "check" else "ilfa-local-check"
-    if not project.startswith("ilfa-local-") or not project[11:].isalnum():
+    if action != "check":
+        volumes = run(
+            ["docker", "volume", "ls", "--filter", "label=com.docker.compose.volume=postgres",
+             "--format", "{{.Name}}"], capture_output=True, text=True,
+        ).stdout.splitlines()
+        existing = sorted(name for name in volumes if name.startswith("ilfa-local-"))
+        if project_file.exists() != path.exists() or (not project_file.exists() and existing):
+            raise RuntimeError(
+                "Local demo binding is incomplete. Restore .demo/project and .demo/runtime.env "
+                "from the same backup. Existing local PostgreSQL volumes: "
+                + (", ".join(existing) or "none detected")
+            )
+        if not project_file.exists() and action != "start":
+            raise RuntimeError("Demo not initialized; run make demo.")
+    project = project_file.read_text().strip() if project_file.exists() and action != "check" else None
+    if project is not None and (not project.startswith("ilfa-local-") or not project[11:].isalnum()):
         raise RuntimeError("Invalid local project marker; refusing to operate.")
     if action == "check":
-        if not shutil.which("npm"):
+        if not shutil.which("npm") or not shutil.which("uv"):
             raise RuntimeError(
-                "Node.js 24/npm required for browser acceptance. Install, then cd frontend && npm ci && npx playwright install chromium."
+                "Node.js 24/npm and uv required for acceptance. Install, then cd frontend && npm ci && npx playwright install chromium."
             )
         # A new project AND free port on every run; finally cleans only this run.
         project = "ilfa-a10-" + uuid4().hex[:12]
@@ -141,42 +222,8 @@ def main():
                 up(path, project)
                 generated = Path(directory) / "fixtures"
                 generated.mkdir()
-                image = run(
-                    [
-                        "docker",
-                        "inspect",
-                        "--format",
-                        "{{.Image}}",
-                        run(
-                            command + ["ps", "-q", "api"], capture_output=True, text=True
-                        ).stdout.strip(),
-                    ],
-                    capture_output=True,
-                    text=True,
-                ).stdout.strip()
-                run(
-                    [
-                        "docker",
-                        "run",
-                        "--rm",
-                        "--user",
-                        "0",
-                        "--entrypoint",
-                        "uv",
-                        "-v",
-                        f"{ROOT}:/repo:ro",
-                        "-v",
-                        f"{generated}:/output",
-                        image,
-                        "run",
-                        "--no-project",
-                        "--with",
-                        "xlwt==1.3.0",
-                        "python",
-                        "/repo/scripts/demo/generate.py",
-                        "/output",
-                    ]
-                )
+                run(["uv", "run", "--no-project", "--with", "xlwt==1.3.0",
+                     "scripts/demo/generate.py", str(generated)])
                 browser_env = env | {
                     "ILFA_A10_URL": values(path)["ILFA_PUBLIC_ORIGIN"],
                     "ILFA_A10_RETURN_XLS": str(generated / "return.xls"),
@@ -186,57 +233,39 @@ def main():
                     cwd=ROOT / "frontend",
                     env=browser_env,
                 )
-                query = [
-                    "exec",
-                    "-T",
-                    "postgres",
-                    "psql",
-                    "-U",
-                    "ilfa",
-                    "-d",
-                    "ilfa",
-                    "-XAtc",
-                    "SELECT (SELECT count(*) FROM visits), (SELECT count(*) FROM campaigns)",
-                ]
-                before = run(command + query, env=env, capture_output=True, text=True).stdout
-                run(command + ["stop"], env=env)
-                up(path, project)
-                after = run(command + query, env=env, capture_output=True, text=True).stdout
-                assert before == after and int(before.split("|")[0]) == 2
-                print("Stop/start persistence verified for visits and campaigns")
-
+                verify_persistence(command, env, path, project, directory)
             finally:
                 run(command + ["down", "-v", "--remove-orphans"], env=env)
         return
-    if action == "start" and not path.exists():
+    if project is None:
         try:
             port = free_port(8080)
         except OSError:
             port = free_port(8082)
+        project = "ilfa-local-" + secrets.token_hex(4)
         generate(path, port)
-    if not path.exists():
-        raise RuntimeError("Demo not prepared. Run make demo first.")
+        project_file.write_text(project + "\n")
+        project_file.chmod(0o600)
+    else:
+        attached = set(run(
+            ["docker", "volume", "ls", "--filter", f"label=com.docker.compose.project={project}",
+             "--format", "{{.Name}}"], capture_output=True, text=True,
+        ).stdout.splitlines())
+        missing = {f"{project}_{name}" for name in ("postgres", "s3", "redis")} - attached
+        if missing:
+            raise RuntimeError(
+                "Expected demo volumes are missing: " + ", ".join(sorted(missing))
+                + ". Check Docker context and recover the original binding or restore into a fresh project."
+            )
+
     command, env = compose(path, project)
     if action == "start":
         up(path, project)
-        seed_marker = STATE / "seed.complete"
-        if not seed_marker.exists():
-            run(
-                [
-                    sys.executable,
-                    "infra/bootstrap/compose-smoke.py",
-                    "--env-file",
-                    str(path),
-                    "--project",
-                    project,
-                    "--origin",
-                    values(path)["ILFA_PUBLIC_ORIGIN"],
-                    "--seed",
-                ],
-                env=env,
-            )
-            seed_marker.touch(mode=0o600)
-        print("Demo ready: " + values(path)["ILFA_PUBLIC_ORIGIN"])
+    elif action == "seed":
+        run(
+            [sys.executable, "infra/bootstrap/compose-smoke.py", "--env-file", str(path),
+             "--project", project, "--origin", values(path)["ILFA_PUBLIC_ORIGIN"], "--seed"], env=env,
+        )
     elif action == "status":
         run(command + ["ps", "-a"], env=env)
         print(values(path)["ILFA_PUBLIC_ORIGIN"])

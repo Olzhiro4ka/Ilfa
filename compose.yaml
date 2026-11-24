@@ -18,6 +18,7 @@ x-backend: &backend
     AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?required}
     ILFA_PROXY_TOKEN: ${ILFA_PROXY_TOKEN:?required}
     ILFA_DEMO_PROVIDER_TOKEN: ${ILFA_DEMO_PROVIDER_TOKEN:?required}
+    ILFA_LOCAL_SESSIONS: "1"
     ILFA_PUBLIC_ORIGIN: ${ILFA_PUBLIC_ORIGIN:-http://localhost:8080}
   mem_limit: 768m
 

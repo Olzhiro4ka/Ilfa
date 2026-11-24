@@ -1,3 +1,4 @@
+import { mkdir } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
 import { fileURLToPath } from 'node:url'
 import type { Schema } from '../src/api'
@@ -26,6 +27,7 @@ async function installFixtureApi(page: Page) {
     function reply(json: unknown, status = 200) {
       return route.fulfill({ status, json })
     }
+    if (path === 'session') return reply({ role: 'operator', employee_id: 'local-operator', local_demo: true })
     const done = finalized && statusReads > 1
     const progress: Schema<'Progress'> = {
       import_id: batchId, origin: 'api', created_at: moment, total: uploads,
@@ -61,7 +63,7 @@ async function installFixtureApi(page: Page) {
     if (path === 'campaigns') {
       if (!post) return reply(campaign ? [campaign] : [])
       campaign = {
-        ...demo, id: campaignId, created_at: moment, status: 'draft', control_percent: 0,
+        ...demo, id: campaignId, created_at: moment, status: 'draft', revision: 1, control_percent: 0,
         window_days: 30, scenario: 'lapsed-first-visit', approved_at: null, approved_by: null,
         snapshot_version: null, as_of_date: null, started_at: null, window_start: null, template: null,
       }
@@ -70,9 +72,10 @@ async function installFixtureApi(page: Page) {
     if (path === `campaigns/${campaignId}`) return reply(campaign)
     if (campaign && path === `campaigns/${campaignId}/preview`) return reply({
       ...demo, version: batchId, as_of_date: '2026-11-24', template,
-      assignments: { treatment: Number(consent), control: 0, excluded: 0 },
+      review_token: 'a'.repeat(64), assignments: { treatment: Number(consent), control: 0, excluded: 0 },
       reason_counts: {}, examples: [],
     } satisfies Schema<'Preview'>)
+    if (path === `campaigns/${campaignId}/demo-test`) return reply({ ...demo, status: 'accepted', template })
     if (campaign && path === `campaigns/${campaignId}/approve`) {
       campaign = { ...campaign, status: 'approved', approved_at: moment, template }
       return reply(campaign)
@@ -107,6 +110,7 @@ const live = Boolean(process.env.ILFA_A10_URL)
 test('импорт XLS, кампания, события сообщения и окно результата', async ({ page }) => {
   if (!live) await installFixtureApi(page)
   await page.goto('/#imports')
+  if (live) await page.getByRole('button', { name: 'Войти', exact: true }).click()
   await page.getByLabel('Файлы XLS').setInputFiles([
     fixture('normal.xls'), fixture('exact_duplicate.xls'), fixture('corrupted.xls'),
   ])
@@ -140,30 +144,32 @@ test('импорт XLS, кампания, события сообщения и �
   })
   expect(patient).toBe(200)
 
-  const campaigns = page.getByRole('link', { name: 'Кампании', exact: true })
+  const campaigns = page.getByRole('link', { name: 'Рассылки', exact: true })
   await campaigns.focus()
   await page.keyboard.press('Enter')
-  await expect(page.getByRole('heading', { name: 'Кампании', exact: true })).toBeFocused()
+  await expect(page.getByRole('heading', { name: 'Рассылки', exact: true })).toBeFocused()
   await page.getByRole('button', { name: 'Создать черновик' }).click()
   await page.getByRole('button', { name: 'Предпросмотр и состав' }).click()
   await expect(page.getByRole('row', { name: 'Получатели 1' })).toBeVisible()
+  await page.getByRole('button', { name: 'Выполнить демо-тест' }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Тестовый результат' })).toContainText('Принято провайдером')
   const approve = page.getByRole('button', { name: 'Подтвердить кампанию' })
   await expect(approve).toBeDisabled()
   await page.getByRole('checkbox', { name: 'Состав аудитории и шаблон проверены' }).check()
   await approve.click()
   await page.getByRole('button', { name: 'Запустить кампанию' }).click()
-  await expect(page.getByRole('heading', { name: 'Сообщения и результаты' })).toBeVisible()
-  await expect(page.getByText('Демо', { exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'История отправок' })).toBeVisible()
+  await expect(page.getByText('Демо-режим', { exact: true })).toBeVisible()
   const message = page.getByRole('row').filter({ has: page.getByRole('button', { name: /^События/ }) })
-  await expect(message.getByRole('cell', { name: /^(Принято|Доставлено|Ошибка|Неизвестно)$/ })).toBeVisible()
+  await expect(message.getByRole('cell', { name: /^(Принято провайдером|Доставлено|Ошибка|Результат неизвестен)$/ })).toBeVisible()
   await message.getByRole('button', { name: /^События/ }).click()
   await expect(page.getByRole('heading', { name: 'История событий' })).toBeVisible()
   const events = page.getByRole('heading', { name: 'История событий' }).locator('..')
-  await expect(events.getByRole('cell', { name: /^(Принято|Доставлено|Ошибка|Неизвестно)$/ }).first()).toBeVisible()
+  await expect(events.getByRole('cell', { name: /^(Принято провайдером|Доставлено|Ошибка|Результат неизвестен)$/ }).first()).toBeVisible()
   if (!live) {
-    await expect(events.getByRole('cell', { name: 'Принято', exact: true })).toBeVisible()
+    await expect(events.getByRole('cell', { name: 'Принято провайдером', exact: true })).toBeVisible()
     await expect(events.getByRole('cell', { name: 'Доставлено', exact: true })).toBeVisible()
-    await page.getByRole('button', { name: 'Принято', exact: true }).click()
+    await page.getByRole('button', { name: 'Принято провайдером', exact: true }).click()
     await expect(message).toHaveCount(0)
   }
   const result = page.getByRole('heading', { name: 'Результаты кампании' }).locator('..')
@@ -175,14 +181,14 @@ test('импорт XLS, кампания, события сообщения и �
     const selected = await page.evaluate(async () => (await (await fetch('/api/v1/campaigns')).json())[0].id)
     const before = await page.evaluate(async id => (await (await fetch(`/api/v1/campaigns/${id}/results`)).json()).treatment, selected)
     expect(before.visits).toBe(0)
-    await page.getByRole('link', { name: 'Импорт', exact: true }).click()
+    await page.getByRole('link', { name: 'Данные и импорт', exact: true }).click()
     await page.getByLabel('Файлы XLS').setInputFiles(process.env.ILFA_A10_RETURN_XLS!)
     await page.getByRole('button', { name: 'Загрузить и запустить импорт' }).click()
     await expect(page.getByRole('heading', { name: 'Состояние пачки' }).locator('..').getByText('Готово', { exact: true })).toBeVisible()
     await expect.poll(async () => page.evaluate(async id =>
       (await (await fetch(`/api/v1/campaigns/${id}/results`)).json()).treatment.visits, selected),
       { timeout: 70000 }).toBe(1)
-    await page.getByRole('link', { name: 'Сообщения и результаты', exact: true }).click()
+    await page.goto(`/#messages?campaign=${selected}`)
     const updated = page.getByRole('heading', { name: 'Результаты кампании' }).locator('..')
     await expect(updated.getByRole('row', { name: 'Получатели 1 1 1 100.00' })).toBeVisible()
     await test.info().attach('campaign-results-after-return', {
@@ -197,6 +203,7 @@ test('импорт XLS, кампания, события сообщения и �
 
 test('обзор сохраняет доступные данные при частичной ошибке 403', async ({ page }) => {
   test.skip(live, 'Проверка синтетического отказа выполняется локально.')
+  await page.route('**/api/v1/session', route => route.fulfill({ json: { role: 'operator', local_demo: false } }))
   await page.route('**/api/v1/overview', route => route.fulfill({
     json: { snapshot: null }, status: 200,
   }))
@@ -204,7 +211,117 @@ test('обзор сохраняет доступные данные при ча�
     json: { error: { code: 'forbidden' } }, status: 403, headers: { 'x-request-id': 'demo-request' },
   }))
   await page.goto('/')
-  await expect(page.getByText('Срез появится после обработки первого импорта.')).toBeVisible()
+  await expect(page.getByText('Загрузите данные для первого среза')).toBeVisible()
   await expect(page.getByRole('alert')).toContainText('403')
   await expect(page.getByRole('alert')).toContainText('demo-request')
+})
+
+test('два сотрудника редактируют общий черновик, наблюдатель получает 403', async ({ browser, baseURL }) => {
+  test.skip(!live, 'Для проверки нужны реальные PostgreSQL и серверные сессии.')
+  const first = await browser.newContext()
+  const second = await browser.newContext()
+  const viewer = await browser.newContext()
+  try {
+    const [a, b, readOnly] = await Promise.all([first.newPage(), second.newPage(), viewer.newPage()])
+    const origin = new URL(baseURL!).origin
+    const options = { headers: { Origin: origin } }
+    await Promise.all([a, b, readOnly].map(page => page.goto(`${origin}/#campaigns`)))
+    await b.getByLabel('Учётная запись').selectOption('local-colleague')
+    await readOnly.getByLabel('Учётная запись').selectOption('local-viewer')
+    await Promise.all([a, b, readOnly].map(page => page.getByRole('button', { name: 'Войти', exact: true }).click()))
+    await expect(readOnly.getByRole('heading', { name: 'Список кампаний' })).toBeVisible()
+
+    const rejected = await viewer.request.post(`${origin}/api/v1/campaigns`, {
+      headers: { Origin: origin, 'X-Ilfa-Role': 'admin', 'X-Ilfa-User': 'local-operator' }, data: {},
+    })
+    expect(rejected.status()).toBe(403)
+    expect((await viewer.request.get(`${origin}/api/v1/patients`, {
+      headers: { 'X-Ilfa-Role': 'operator' },
+    })).status()).toBe(403)
+
+    const creationKey = crypto.randomUUID()
+    const create = { ...options, data: { creation_key: creationKey, window_days: 30 } }
+    const responses = await Promise.all([1, 2].map(() => first.request.post(`${origin}/api/v1/campaigns`, create)))
+    expect(responses.map(response => response.status())).toEqual([201, 201])
+    const created = await responses[0].json()
+    expect((await responses[1].json()).id).toBe(created.id)
+    const path = `${origin}/api/v1/campaigns/${created.id}`
+    const url = `${origin}/#campaigns?campaign=${created.id}`
+    await a.goto(url)
+    await a.reload()
+    await a.getByText('Настройки черновика', { exact: true }).click()
+    const editor = a.getByRole('button', { name: 'Сохранить черновик' }).locator('..')
+    await editor.getByLabel('Окно наблюдения, дней').fill('45')
+
+    const updated = await second.request.patch(path, { ...options,
+      data: { expected_revision: created.revision, window_days: 60, control_percent: 5 },
+    })
+    expect(updated.status()).toBe(200)
+    await expect(a.getByRole('alert').filter({ hasText: 'окно 60 дней' })).toBeVisible({ timeout: 10000 })
+    await expect(editor.getByLabel('Окно наблюдения, дней')).toHaveValue('45')
+    expect((await first.request.patch(path, { ...options,
+      data: { expected_revision: created.revision, window_days: 45 },
+    })).status()).toBe(409)
+    await a.getByRole('button', { name: 'Принять актуальную версию' }).click()
+    await expect(editor.getByLabel('Окно наблюдения, дней')).toHaveValue('60')
+
+    await a.getByRole('button', { name: 'Выйти' }).click()
+    await expect(a.getByRole('heading', { name: 'Вход в кабинет' })).toBeVisible()
+    expect((await first.request.get(path)).status()).toBe(401)
+    await a.getByRole('button', { name: 'Войти', exact: true }).click()
+    await expect(a.getByText('Последняя правка', { exact: false })).toContainText('Сотрудник 2')
+    expect((await second.request.get(path)).status()).toBe(200)
+    await Promise.all([a, b].map(page => page.goto(`${origin}/#overview`)))
+    await a.getByLabel('Период графиков').selectOption('daily')
+    await expect(b.getByLabel('Период графиков')).toHaveValue('monthly')
+    await a.reload()
+    await expect(a.getByLabel('Период графиков')).toHaveValue('daily')
+    await a.getByRole('button', { name: 'Выйти' }).click()
+    await a.getByLabel('Учётная запись').selectOption('local-colleague')
+    await a.getByRole('button', { name: 'Войти', exact: true }).click()
+    await expect(a.getByLabel('Период графиков')).toHaveValue('monthly')
+  } finally {
+    await Promise.all([first.close(), second.close(), viewer.close()])
+  }
+})
+
+test('рабочие экраны в четырёх размерах и недоступный сервер', async ({ page }) => {
+  test.skip(!live, 'Снимки делаются на изолированном синтетическом стенде.')
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Войти', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Обзор', exact: true })).toBeVisible()
+  const campaign = await page.evaluate(async () => {
+    const data = await (await fetch('/api/v1/campaigns')).json()
+    return data.find((item: { started_at: string | null }) => item.started_at).id
+  })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.keyboard.press('Tab')
+  await expect(page.getByRole('link', { name: 'К содержимому' })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('heading', { name: 'Обзор', exact: true })).toBeFocused()
+  const gallery = process.env.ILFA_SCREENSHOTS_DIR
+  if (gallery) await mkdir(gallery, { recursive: true })
+  const screens = [
+    ['overview', 'Обзор', 'Опубликованный срез'],
+    ['imports', 'Данные и импорт', 'Завершено с ошибками'],
+    ['patients', 'Пациенты и сегменты', 'Последний визит'],
+    ['campaigns', 'Рассылки', 'Черновик'],
+    [`messages?campaign=${campaign}`, 'История отправок', 'Доля возврата, %'],
+    ['help', 'Настройки и помощь', 'Первый рабочий цикл'],
+  ] as const
+  for (const width of [1440, 1280, 768, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    for (const [hash, heading, landmark] of screens) {
+      await page.goto(`/#${hash}`)
+      await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible()
+      await expect(page.getByText(landmark, { exact: true }).first()).toBeVisible()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+      if (gallery) await page.screenshot({ path: `${gallery}/${hash.split('?')[0]}-${width}.png` })
+    }
+  }
+  await page.route('**/api/v1/session', route => route.abort('connectionfailed'))
+  await page.goto('/')
+  await page.reload()
+  await expect(page.getByRole('alert')).toContainText('Связь с API прервалась')
+  await expect(page.getByRole('heading', { name: 'Загрузите данные для первого среза' })).toHaveCount(0)
 })

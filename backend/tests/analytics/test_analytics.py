@@ -92,7 +92,7 @@ def integration(monkeypatch):
     token = "a" * 32
     monkeypatch.setenv("ILFA_PROXY_TOKEN", token)
     with TestClient(
-        app, headers={"Authorization": f"Bearer {token}", "X-Ilfa-Role": "viewer"}
+        app, headers={"Authorization": f"Bearer {token}", "X-Ilfa-Role": "operator"}
     ) as api:
         yield database, api
     asyncio.run(cleanup())

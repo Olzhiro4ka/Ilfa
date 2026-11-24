@@ -3,64 +3,150 @@ import { createRoot } from 'react-dom/client'
 import { Overview, Patients } from './Analytics'
 import { Imports } from './Imports'
 import { Campaigns, Messages } from './Messaging'
+import { Icon } from './Icons'
+import { demoEmployees, employeeName } from './staff'
+import { api, ApiError, type Schema } from './api'
+import { Panel, Problem, Toast, useResource } from './ui'
 import './style.css'
 
 const sections = {
-  overview: 'Обзор',
-  imports: 'Импорт',
-  patients: 'Пациенты и сегменты',
-  campaigns: 'Кампании',
-  messages: 'Сообщения и результаты',
-}
+  overview: ['Обзор', 'Состояние данных и последние рабочие события'],
+  imports: ['Данные и импорт', 'Загрузите XLS и проверьте, когда обновится аналитика'],
+  patients: ['Пациенты и сегменты', 'Найдите пациентов и изучите основания сегментации'],
+  campaigns: ['Рассылки', 'Подготовьте и проверьте сообщения пациентам'],
+  messages: ['История отправок', 'Отследите обработку и результаты демо-доставки'],
+  help: ['Настройки и помощь', 'Рабочий порядок и сведения о доступе'],
+} as const
 type Section = keyof typeof sections
-const navigation: { key: Section; icon: string }[] = [
-  { key: 'overview', icon: '▥' },
-  { key: 'imports', icon: '↑' },
-  { key: 'patients', icon: '◎' },
-  { key: 'campaigns', icon: '◈' },
-  { key: 'messages', icon: '≡' },
-]
-const currentSection = (): Section => navigation.find(item => '#' + item.key === window.location.hash)?.key ?? 'overview'
+const navigation = Object.keys(sections) as Section[]
+const currentSection = (): Section => navigation.find(item => '#' + item === location.hash.split('?')[0]) ?? 'overview'
+const campaignParam = () => new URLSearchParams(location.hash.split('?')[1]).get('campaign') ?? ''
+const loadSession = (signal: AbortSignal) => api('/api/v1/session', 'get', { signal })
+function Brand() {
+  return <div className="brand">
+    <span className="brand-full"><img src="/brand/ilfa.png" alt="ИЛЬФА"/></span>
+    <img className="brand-compact" src="/brand/favicon.png" alt="ИЛЬФА"/>
+    <span>Кабинет клиники</span>
+  </div>
+}
 
-function App() {
+function Login({ changed }: { changed: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<unknown>()
+  return <main className="login"><Brand/><Panel title="Вход в кабинет">
+    <p>Выберите учётную запись для работы с общим демонстрационным набором.</p>
+    <form onSubmit={async event => {
+      event.preventDefault()
+      const employee = String(new FormData(event.currentTarget).get('employee'))
+      setBusy(true)
+      setError(undefined)
+      try {
+        await api('/api/v1/session/demo-login', 'post', { body: { employee_id: employee } })
+        changed()
+      } catch (failure) { setError(failure) } finally { setBusy(false) }
+    }}>
+      <label>Учётная запись <select name="employee">{demoEmployees.map(([id, name]) =>
+        <option key={id} value={id}>{name}</option>
+      )}</select></label>
+      <Problem error={error}/>
+      <button className="primary" disabled={busy}>{busy ? 'Вход…' : 'Войти'}</button>
+    </form>
+  </Panel></main>
+}
+
+function Help({ session }: { session: Schema<'StaffSession'> }) {
+  return <>
+    <Panel title="Первый рабочий цикл"><ol className="workflow">
+      <li><a href="#imports">Загрузите данные</a> и дождитесь публикации среза.</li>
+      <li><a href="#patients">Проверьте пациентов</a> и действующие согласия на связь.</li>
+      <li><a href="#campaigns">Подготовьте рассылку</a>, проверьте состав и отдельно запустите демо-доставку.</li>
+      <li><a href="#messages">Проверьте результаты</a> в истории отправок.</li>
+    </ol></Panel>
+    <Panel title="Доступ и статусы">
+      <p>Ваша роль · {session.role === 'viewer' ? 'Только просмотр' : 'Работа с данными и рассылками'}</p>
+      <p>Служебные события об импортах и кампаниях доступны на обзоре. Статусы сообщений пациентам доступны в истории отправок.</p>
+      {session.local_demo && <p>Демо-провайдер имитирует обработку сообщений на синтетических данных.</p>}
+    </Panel>
+  </>
+}
+
+function Workspace({ session, changed }: { session: Schema<'StaffSession'>; changed: () => void }) {
   const [section, setSection] = useState(currentSection)
-  const [campaign, setCampaign] = useState('')
+  const [campaign, setCampaign] = useState(campaignParam)
+  const [error, setError] = useState<unknown>()
+  const [busy, setBusy] = useState(false)
   const heading = useRef<HTMLHeadingElement>(null)
+  const canEdit = session.role !== 'viewer'
   useEffect(() => {
     function navigate() {
-      setSection(currentSection())
-      requestAnimationFrame(() => heading.current?.focus())
+      const next = currentSection()
+      setSection(next)
+      setCampaign(campaignParam())
+      if (next !== section) requestAnimationFrame(() => heading.current?.focus())
     }
     window.addEventListener('hashchange', navigate)
     return () => window.removeEventListener('hashchange', navigate)
-  }, [])
-  useEffect(() => {
-    document.title = `${sections[section]} · Ильфа`
   }, [section])
+  useEffect(() => { document.title = `${sections[section][0]} · Ильфа` }, [section])
 
-  function showMessages(id: string) {
-    setCampaign(id)
-    window.location.hash = 'messages'
+  function selectCampaign(id: string) {
+    if (id) location.hash = `messages?campaign=${encodeURIComponent(id)}`
+    else location.hash = 'messages'
   }
 
   return <div className="layout">
     <a className="skip" href="#content" onClick={event => { event.preventDefault(); heading.current?.focus() }}>К содержимому</a>
     <aside className="sidebar">
-      <div className="brand"><span className="brand-mark" aria-hidden="true">И</span><div><strong>Ильфа</strong><small>Кабинет клиники</small></div></div>
-      <nav aria-label="Разделы кабинета">{navigation.map(({ key, icon }) => <a key={key} href={`#${key}`} aria-current={section === key ? 'page' : undefined}>
-        <span className="nav-icon" aria-hidden="true">{icon}</span>{sections[key]}
+      <a className="brand-link" href="#overview"><Brand/></a>
+      <nav aria-label="Разделы кабинета" onClick={event => {
+        if (!window.dispatchEvent(new Event('ilfa-signout', { cancelable: true }))) event.preventDefault()
+      }}>{navigation.map(key => <a key={key} href={`#${key}`} aria-current={section === key ? 'page' : undefined}>
+        <Icon name={key}/><span>{sections[key][0]}</span>
       </a>)}</nav>
-      <p className="local-notice">Локальный вход: operator<br />Синтетическое демо · доставка без реальных сообщений</p>
+      <div className="account">
+        <span>{employeeName(session.employee_id)}</span>
+        {session.local_demo && <button className="link" disabled={busy} onClick={async () => {
+          if (window.dispatchEvent(new Event('ilfa-signout', { cancelable: true }))) {
+            setBusy(true)
+            setError(undefined)
+            try {
+              await api('/api/v1/session/demo-logout', 'post', {})
+              changed()
+            } catch (failure) { setError(failure) } finally { setBusy(false) }
+          }
+        }}>Выйти</button>}
+        <Problem error={error}/>
+      </div>
     </aside>
     <main id="content">
-      <header><h1 ref={heading} tabIndex={-1}>{sections[section]}</h1></header>
-      {section === 'overview' && <Overview/>}
-      {section === 'imports' && <Imports/>}
-      {section === 'patients' && <Patients/>}
-      {section === 'campaigns' && <Campaigns showMessages={showMessages}/>}
-      {section === 'messages' && <Messages id={campaign} select={setCampaign}/>}
+      <header className="page-heading"><div><h1 ref={heading} tabIndex={-1}>{sections[section][0]}</h1><p>{sections[section][1]}</p></div>
+        <span className="demo">Демо-режим</span>
+      </header>
+      {section === 'overview' && <Overview employeeId={session.employee_id}/>}
+      {section === 'imports' && <Imports canEdit={canEdit}/>}
+      {section === 'patients' && (canEdit ? <Patients canEdit/> : <Panel title="Доступ к карточкам">
+        <p>Карточки и поиск по пациентам доступны сотрудникам. На обзоре доступны сводные данные о сегментах.</p>
+        <a href="#overview">Перейти к обзору</a>
+      </Panel>)}
+      {section === 'campaigns' && <Campaigns canEdit={canEdit} showMessages={selectCampaign}/>}
+      {section === 'messages' && <Messages id={campaign} select={selectCampaign} canEdit={canEdit}/>}
+      {section === 'help' && <Help session={session}/>}
+      <Toast/>
     </main>
   </div>
+}
+
+function App() {
+  const [generation, setGeneration] = useState(0)
+  return <SessionGate key={generation} changed={() => setGeneration(value => value + 1)}/>
+}
+
+function SessionGate({ changed }: { changed: () => void }) {
+  const session = useResource(loadSession)
+  if (session.data) return <Workspace session={session.data} changed={changed}/>
+  if (session.error instanceof ApiError && session.error.status === 401) return <Login changed={changed}/>
+  return <main className="login"><Brand/>{session.loading && <p role="status">Проверяем подключение…</p>}
+    <Problem error={session.error} retry={session.refresh}/></main>
 }
 
 createRoot(document.getElementById('root')!).render(<App/>)
