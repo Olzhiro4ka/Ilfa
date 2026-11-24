@@ -13,6 +13,7 @@ from app.db.database import check_revision
 from app.ingestion.api import router as imports_router
 from app.ingestion.service import ImportErrorResponse
 from app.ingestion.storage import StorageUnavailable
+from app.messaging.api import router as messaging_router
 
 
 class Error(BaseModel):
@@ -97,3 +98,4 @@ async def storage_error(request: Request, exc: StorageUnavailable):
 
 app.include_router(imports_router, responses={409: {"model": Error}, 413: {"model": Error}})
 app.include_router(analytics_router)
+app.include_router(messaging_router, responses={409: {"model": Error}})

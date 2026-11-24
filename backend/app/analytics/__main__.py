@@ -12,6 +12,7 @@ from app.ingestion.service import ImportService
 from app.ingestion.storage import S3Storage
 from app.ingestion.worker import import_handlers
 from app.jobs import JobStore, OutboxPublisher, Worker
+from app.messaging.service import messaging_handlers
 
 from .refresh import analytics_handlers, refresh, schedule_daily
 
@@ -43,7 +44,10 @@ async def run(args):
             store = JobStore(database, lease_seconds=120)
             imports, handlers = import_handlers(ImportService(database, S3Storage()))
             worker = Worker(
-                store, redis, handlers | analytics_handlers(store), consumer=str(uuid4())
+                store,
+                redis,
+                handlers | analytics_handlers(store) | messaging_handlers(),
+                consumer=str(uuid4()),
             )
             async with asyncio.TaskGroup() as group:
                 group.create_task(

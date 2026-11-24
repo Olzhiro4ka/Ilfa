@@ -12,6 +12,7 @@ dependencies = [
     "xlrd==2.0.2",
     "boto3>=1.44.9",
     "python-multipart>=0.0.34",
+    "pyyaml>=6",
 ]
 
 [dependency-groups]
