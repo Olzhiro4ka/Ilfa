@@ -1,0 +1,140 @@
+name: Release demo
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: 'Source commit SHA (40 hex, ancestor of main)'
+        required: true
+      backend:
+        description: 'Previously published ghcr.io/.../backend@sha256:...'
+        required: true
+      frontend:
+        description: 'Previously published ghcr.io/.../frontend@sha256:...'
+        required: true
+permissions:
+  contents: read
+jobs:
+  checks:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/ci.yml
+  publish:
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      backend: ${{ steps.names.outputs.backend }}@${{ steps.backend.outputs.digest }}
+      frontend: ${{ steps.names.outputs.frontend }}@${{ steps.frontend.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify trusted ancestry and image names
+        id: names
+        env:
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          repo="${REPOSITORY,,}"
+          echo "backend=ghcr.io/$repo/backend" >> "$GITHUB_OUTPUT"
+          echo "frontend=ghcr.io/$repo/frontend" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@b5ca514318bd6ebac0fb2aedd5d36ec1b5c232a2 # v3.10.0
+      - uses: docker/login-action@74a5d142397b4f367a81961eba4e8cd7edddf772 # v3.4.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@14487ce63c7a62a4a324b0bfb37086795e31c6c1 # v6.16.0
+        id: backend
+        with:
+          context: infra/bootstrap
+          file: Dockerfile
+          target: backend
+          build-contexts: |
+            backend_src=backend
+            analytics_src=analytics
+            monitoring_src=infra/monitoring
+          push: true
+          tags: ${{ steps.names.outputs.backend }}:${{ github.sha }}
+          labels: org.opencontainers.image.revision=${{ github.sha }}
+      - uses: docker/build-push-action@14487ce63c7a62a4a324b0bfb37086795e31c6c1 # v6.16.0
+        id: frontend
+        with:
+          context: infra/bootstrap
+          file: Dockerfile
+          target: frontend
+          build-contexts: frontend_src=frontend
+          push: true
+          tags: ${{ steps.names.outputs.frontend }}:${{ github.sha }}
+          labels: org.opencontainers.image.revision=${{ github.sha }}
+      - name: Published digests
+        env:
+          BACKEND: ${{ steps.names.outputs.backend }}@${{ steps.backend.outputs.digest }}
+          FRONTEND: ${{ steps.names.outputs.frontend }}@${{ steps.frontend.outputs.digest }}
+        run: printf 'Commit `%s`\n\nBackend `%s`\n\nFrontend `%s`\n' "$GITHUB_SHA" "$BACKEND" "$FRONTEND" >> "$GITHUB_STEP_SUMMARY"
+  deploy:
+    needs: [checks, publish]
+    if: >-
+      always() && github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'push' && needs.checks.result == 'success' && needs.publish.result == 'success') ||
+       github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    environment:
+      name: demo
+      url: ${{ vars.DEMO_URL }}
+    concurrency:
+      group: demo-deployment
+      cancel-in-progress: false
+    steps:
+      - name: Deploy through restricted SSH command
+        env:
+          SSH_KEY: ${{ secrets.DEMO_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEMO_KNOWN_HOSTS }}
+          SSH_HOST: ${{ secrets.DEMO_SSH_HOST }}
+          SSH_USER: ${{ secrets.DEMO_SSH_USER }}
+          DEMO_URL: ${{ vars.DEMO_URL }}
+          COMMIT: ${{ inputs.commit || github.sha }}
+          BACKEND: ${{ inputs.backend || needs.publish.outputs.backend }}
+          FRONTEND: ${{ inputs.frontend || needs.publish.outputs.frontend }}
+          REPOSITORY: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          [[ $COMMIT =~ ^[0-9a-f]{40}$ ]]
+          repo="${REPOSITORY,,}"
+          for pair in "backend:$BACKEND" "frontend:$FRONTEND"; do
+            kind=${pair%%:*}
+            image=${pair#*:}
+            [[ $image == "ghcr.io/$repo/$kind@sha256:"* ]]
+            digest=${image##*@sha256:}
+            [[ $digest =~ ^[0-9a-f]{64}$ ]]
+          done
+          # Manual redeploy must use the exact pair recorded by a green publishing run.
+          if [[ $EVENT == workflow_dispatch ]]; then
+            green=$(gh api "repos/$REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$COMMIT&event=push&status=success" --jq '.workflow_runs | length')
+            test "$green" -gt 0
+          fi
+          # The installed node script also verifies SHA tags, digests and revision labels.
+          [[ $SSH_HOST =~ ^[A-Za-z0-9.-]+$ ]]
+          [[ $SSH_USER =~ ^[a-z_][a-z0-9_-]*$ ]]
+          [[ $DEMO_URL == https://* ]]
+          test -n "$SSH_KEY" && test -n "$KNOWN_HOSTS"
+          install -d -m 700 "$HOME/.ssh"
+          umask 077
+          printf '%s\n' "$SSH_KEY" > "$HOME/.ssh/demo-key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          trap 'rm -f "$HOME/.ssh/demo-key" "$HOME/.ssh/known_hosts"' EXIT
+          ssh -i "$HOME/.ssh/demo-key" -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -o IdentitiesOnly=yes -o ConnectTimeout=20 "$SSH_USER@$SSH_HOST" \
+            "deploy $COMMIT $BACKEND $FRONTEND"
+          printf 'Demo: %s\n\nSource commit: `%s`\n\nBackend: `%s`\n\nFrontend: `%s`\n\nHTTP smoke passed.\n' \
+            "$DEMO_URL" "$COMMIT" "$BACKEND" "$FRONTEND" >> "$GITHUB_STEP_SUMMARY"
