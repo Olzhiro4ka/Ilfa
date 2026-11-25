@@ -8,6 +8,7 @@ from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteError
 
 from app.analytics.api import router as analytics_router
+from app.clinical_ml.api import router as clinical_tools_router
 from app.core.auth import (
     DEMO_USERS,
     SESSION_COOKIE,
@@ -145,4 +146,5 @@ async def storage_error(request: Request, exc: StorageUnavailable):
 
 app.include_router(imports_router, responses={409: {"model": Error}, 413: {"model": Error}})
 app.include_router(analytics_router)
+app.include_router(clinical_tools_router)
 app.include_router(messaging_router, responses={409: {"model": Error}})

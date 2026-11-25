@@ -27,3 +27,5 @@ uv run --locked --group analytics python -m app.analytics refresh --as-of-date 2
 Повторная публикация сохраняет предыдущие срезы и требует места в PostgreSQL.
 
 [Формулы и dbt](../../analytics/dbt/README.md) · [Кампании](Campaigns.md)
+
+[Прогноз визита и черновик в карточке пациента](Clinical-Model.md)

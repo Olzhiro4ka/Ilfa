@@ -307,7 +307,7 @@ def test_rollback_recovery_and_orphan_cleanup(integration):
     asyncio.run(verify())
 
 
-def corrected_card():
+def corrected_card(line=("Демо консультация", "Демо врач", 1, 1200, 850)):
     import io
 
     import xlwt
@@ -321,7 +321,7 @@ def corrected_card():
         ("Имя", "Пациент"),
         ("Товары и услуги", ""),
         ("Наименование", "Врач", "Количество", "Цена", "Сумма"),
-        ("Демо консультация", "Демо врач", 1, 1200, 850),
+        line,
     )
     for row, cells in enumerate(fields):
         for column, value in enumerate(cells):
@@ -329,6 +329,50 @@ def corrected_card():
     output = io.BytesIO()
     book.save(output)
     return output.getvalue()
+
+
+def test_valid_header_without_services_is_a_visit():
+    visit = parse_card(corrected_card(()))
+    assert visit.services == []
+    assert visit.visit_date == date(2025, 2, 10)
+    assert visit.revenue == Decimal("0.00")
+
+
+def test_partially_filled_service_is_rejected():
+    with pytest.raises(InvalidCard, match="XLS_INVALID_SERVICE_ROW"):
+        parse_card(corrected_card(("Демо консультация",)))
+
+
+def test_retry_legacy_empty_service_rejection(integration):
+    import hashlib
+
+    service, redis_url, stream = integration
+    content = corrected_card(())
+
+    async def verify():
+        async with service.engine.begin() as connection:
+            await connection.execute(text("""
+                INSERT INTO import_source_files (id, source_system, sha256, status, reason_code)
+                VALUES (:id, 'ilfa_xls', :digest, 'rejected', 'XLS_REQUIRED_FIELD_MISSING')
+            """), {"id": uuid4(), "digest": hashlib.sha256(content).hexdigest()})
+        importer = ImportWorker(service)
+        async with Redis.from_url(redis_url) as redis:
+            publisher = OutboxPublisher(service.engine, redis, stream=stream)
+            worker = Worker(JobStore(service.engine), redis, {JobType.IMPORT_FILE: importer.handle},
+                            consumer="test", stream=stream)
+            try:
+                for expected in ("imported", "duplicate"):
+                    batch = await service.create("cli")
+                    await service.upload(batch, [Upload("900001.xls", content)])
+                    await service.finalize(batch)
+                    await publisher.publish()
+                    await worker.poll()
+                    assert (await service.get(batch))[expected] == 1
+                assert await totals(service) == (1, Decimal("0"))
+            finally:
+                await redis.delete(stream)
+
+    asyncio.run(verify())
 
 
 @pytest.mark.parametrize("confirmed", [False, True])

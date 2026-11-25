@@ -27,6 +27,20 @@
             "title": "Assignment",
             "type": "string"
           },
+          "blocks": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocks"
+          },
           "patient_id": {
             "format": "uuid",
             "title": "Patient Id",
@@ -827,6 +841,42 @@
         "title": "Membership",
         "type": "object"
       },
+      "MessageDraft": {
+        "properties": {
+          "blocks": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Blocks",
+            "type": "array"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "template_id": {
+            "title": "Template Id",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "template_id",
+          "version",
+          "text",
+          "blocks",
+          "reason"
+        ],
+        "title": "MessageDraft",
+        "type": "object"
+      },
       "MessageHistory": {
         "properties": {
           "is_demo": {
@@ -1270,6 +1320,48 @@
         "title": "PatientDetail",
         "type": "object"
       },
+      "PatientTools": {
+        "properties": {
+          "draft": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MessageDraft"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "draft_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Reason"
+          },
+          "prediction": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReturnPrediction"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "prediction",
+          "draft",
+          "draft_reason"
+        ],
+        "title": "PatientTools",
+        "type": "object"
+      },
       "Patients": {
         "properties": {
           "items": {
@@ -1522,6 +1614,40 @@
         "title": "Report",
         "type": "object"
       },
+      "ReturnPrediction": {
+        "properties": {
+          "algorithm": {
+            "title": "Algorithm",
+            "type": "string"
+          },
+          "as_of_date": {
+            "format": "date",
+            "title": "As Of Date",
+            "type": "string"
+          },
+          "probability": {
+            "title": "Probability",
+            "type": "number"
+          },
+          "trained_at": {
+            "title": "Trained At",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "probability",
+          "algorithm",
+          "version",
+          "trained_at",
+          "as_of_date"
+        ],
+        "title": "ReturnPrediction",
+        "type": "object"
+      },
       "SegmentCount": {
         "properties": {
           "patient_count": {
@@ -1710,9 +1836,34 @@
             "title": "Allowed Slots",
             "type": "array"
           },
+          "blocks": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocks"
+          },
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
           },
           "rendered_text": {
             "title": "Rendered Text",
@@ -1745,9 +1896,16 @@
             "type": "string"
           },
           "revenue": {
-            "pattern": "^-?[0-9]+\\.[0-9]{2}$",
-            "title": "Revenue",
-            "type": "string"
+            "anyOf": [
+              {
+                "pattern": "^-?[0-9]+\\.[0-9]{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revenue"
           },
           "visit_date": {
             "format": "date",
@@ -4571,6 +4729,96 @@
           }
         },
         "summary": "Patient"
+      }
+    },
+    "/api/v1/patients/{patient_id}/clinical-tools": {
+      "get": {
+        "operationId": "patient_tools_api_v1_patients__patient_id__clinical_tools_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "patient_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Patient Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientTools"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Patient Tools"
       }
     },
     "/api/v1/patients/{patient_id}/messaging-consent": {

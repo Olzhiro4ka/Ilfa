@@ -98,7 +98,7 @@ export function Overview({ employeeId }: { employeeId?: string | null }) {
           <div className="actions"><a className="button primary" href="#patients">Проверить пациентов</a><a href="#imports">История импортов</a></div>
         </section>
         <div className="metrics">{[
-          ['Визиты', number.format(data.visit_count)], ['Выручка по XLS', money(data.revenue)], ['Уникальные пациенты', number.format(data.patient_count)],
+          ['Визиты', number.format(data.visit_count)], ['Известные начисления', money(data.revenue)], ['Уникальные пациенты', number.format(data.patient_count)],
         ].map(([name, value]) => <div key={name}><span>{name}</span><strong>{value}</strong></div>)}</div>
         <Activity/>
         <div className="actions"><label>Период графиков <select value={monthly ? 'monthly' : 'daily'} onChange={event => {
@@ -110,7 +110,7 @@ export function Overview({ employeeId }: { employeeId?: string | null }) {
         </select></label></div>
         <div className="columns">
           <Trend title="Визиты по времени" points={series.map(item => ({ period: item.period, day: item.day, value: item.visit_count, display: number.format(item.visit_count) }))}/>
-          <Trend title="Выручка по времени" points={series.map(item => ({ period: item.period, day: item.day, value: Number(item.revenue), display: money(item.revenue) }))}/>
+          <Trend title="Известные начисления по времени" points={series.map(item => ({ period: item.period, day: item.day, value: Number(item.revenue), display: money(item.revenue) }))}/>
         </div>
         <Panel title="Выручка по услугам"><Table headings={['Услуга', 'Количество', 'Выручка']} rows={data.service_revenue.map(item => ({
           key: item.service_name, cells: [item.service_name, item.quantity, money(item.revenue)],
@@ -130,6 +130,39 @@ export function Overview({ employeeId }: { employeeId?: string | null }) {
   </>
 }
 
+function ClinicalTools({ id }: { id: string }) {
+  const [result, setResult] = useState<Schema<'PatientTools'>>()
+  const [error, setError] = useState<unknown>()
+  const [busy, setBusy] = useState(false)
+
+  return <section>
+    <h3>Прогноз и черновик приглашения</h3>
+    <button disabled={busy} onClick={async () => {
+      setBusy(true)
+      setResult(undefined)
+      setError(undefined)
+      try {
+        setResult(await api('/api/v1/patients/{patient_id}/clinical-tools', 'get', {
+          params: { patient_id: id },
+        }))
+      } catch (failure) { setError(failure) } finally { setBusy(false) }
+    }}>{busy ? 'Расчёт…' : 'Рассчитать по данным пациента'}</button>
+    <Problem error={error}/>
+    {result && <div aria-live="polite">
+      {result.prediction ? <>
+        <p>Вероятность возврата за 90 дней · {number.format(result.prediction.probability * 100)}%</p>
+        <p className="muted">Срез от {date(result.prediction.as_of_date)} · Модель {result.prediction.algorithm} · {result.prediction.version} · Обучена {time(result.prediction.trained_at)}</p>
+      </> : <p>Модель прогноза пока недоступна.</p>}
+      {result.draft ? <div className="message-preview">
+        <strong>Черновик приглашения</strong>
+        <p className="message-text">{result.draft.text}</p>
+        <p>{result.draft.reason}</p>
+        <small className="muted">{result.draft.blocks.join(" · ")}</small>
+      </div> : <p>{result.draft_reason}</p>}
+    </div>}
+  </section>
+}
+
 function PatientHistory({ id, canEdit }: { id: string; canEdit: boolean }) {
   const [failure, setFailure] = useState<unknown>()
   const [busy, setBusy] = useState(false)
@@ -143,7 +176,7 @@ function PatientHistory({ id, canEdit }: { id: string; canEdit: boolean }) {
     <dl className="facts"><div><dt>Согласие на связь</dt><dd>{data.messaging_consent == null
       ? 'Нет записи' : data.messaging_consent ? 'Действует' : 'Отозвано'}</dd></div>
       <div><dt>Визиты в срезе</dt><dd>{data.frequency}</dd></div>
-      <div><dt>Выручка по визитам в срезе</dt><dd>{money(data.monetary)}</dd></div></dl>
+      <div><dt>Известные начисления в срезе</dt><dd>{money(data.monetary)}</dd></div></dl>
     {canEdit && <button disabled={busy} onClick={async () => {
       const granted = !data.messaging_consent
       if (!window.confirm(granted ? 'Зафиксировать полученное согласие на связь?' : 'Зафиксировать отзыв согласия на связь?')) return
@@ -155,13 +188,14 @@ function PatientHistory({ id, canEdit }: { id: string; canEdit: boolean }) {
       } catch (error) { setFailure(error); value.refresh() } finally { setBusy(false) }
     }}>{data.messaging_consent ? 'Зафиксировать отзыв согласия' : 'Зафиксировать согласие'}</button>}
     <Problem error={failure}/>
+    {canEdit && <ClinicalTools key={`${id}/${data.consent_updated_at ?? ''}/${data.snapshot?.version ?? ''}`} id={id}/>}
     <h3>Причины попадания в сегменты</h3>
     <Table headings={['Сегмент', 'Причина']} rows={data.memberships.map(item => ({
       key: item.segment_id, cells: [segmentNames[item.segment_id], reasons[item.reason_code] ?? item.reason_code],
     }))}/>
     <h3>История визитов</h3>
     <Table headings={['Дата визита', 'Выручка']} rows={data.visits.items.map(item => ({
-      key: item.id, cells: [date(item.visit_date), money(item.revenue)],
+      key: item.id, cells: [date(item.visit_date), item.revenue == null ? 'Неизвестна' : money(item.revenue)],
     }))}/>
     <Pages offset={offset} total={data.visits.total} change={setOffset}/>
   </>}</Content></Panel>

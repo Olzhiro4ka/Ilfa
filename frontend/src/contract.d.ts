@@ -348,6 +348,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/patients/{patient_id}/clinical-tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Patient Tools */
+        get: operations["patient_tools_api_v1_patients__patient_id__clinical_tools_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/patients/{patient_id}/messaging-consent": {
         parameters: {
             query?: never;
@@ -517,6 +534,8 @@ export interface components {
              * @enum {string}
              */
             assignment: "treatment" | "control" | "excluded";
+            /** Blocks */
+            blocks?: string[] | null;
             /**
              * Patient Id
              * Format: uuid
@@ -824,6 +843,19 @@ export interface components {
             reason_code: string;
             segment_id: components["schemas"]["SegmentId"];
         };
+        /** MessageDraft */
+        MessageDraft: {
+            /** Blocks */
+            blocks: string[];
+            /** Reason */
+            reason: string;
+            /** Template Id */
+            template_id: string;
+            /** Text */
+            text: string;
+            /** Version */
+            version: number;
+        };
         /** MessageHistory */
         MessageHistory: {
             /** Is Demo */
@@ -984,6 +1016,13 @@ export interface components {
             surname: string;
             visits: components["schemas"]["Page_VisitSummary_"];
         };
+        /** PatientTools */
+        PatientTools: {
+            draft: components["schemas"]["MessageDraft"] | null;
+            /** Draft Reason */
+            draft_reason: string | null;
+            prediction: components["schemas"]["ReturnPrediction"] | null;
+        };
         /** Patients */
         Patients: {
             /** Items */
@@ -1096,6 +1135,22 @@ export interface components {
                 [key: string]: number;
             };
         };
+        /** ReturnPrediction */
+        ReturnPrediction: {
+            /** Algorithm */
+            algorithm: string;
+            /**
+             * As Of Date
+             * Format: date
+             */
+            as_of_date: string;
+            /** Probability */
+            probability: number;
+            /** Trained At */
+            trained_at: string;
+            /** Version */
+            version: string;
+        };
         /** SegmentCount */
         SegmentCount: {
             /** Patient Count */
@@ -1176,8 +1231,12 @@ export interface components {
         TemplateView: {
             /** Allowed Slots */
             allowed_slots: string[];
+            /** Blocks */
+            blocks?: string[] | null;
             /** Id */
             id: string;
+            /** Reason */
+            reason?: string | null;
             /** Rendered Text */
             rendered_text: string;
             /** Text */
@@ -1193,7 +1252,7 @@ export interface components {
              */
             id: string;
             /** Revenue */
-            revenue: string;
+            revenue: string | null;
             /**
              * Visit Date
              * Format: date
@@ -3265,6 +3324,82 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PatientDetail"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    patient_tools_api_v1_patients__patient_id__clinical_tools_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                patient_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PatientTools"];
                 };
             };
             /** @description Unauthorized */

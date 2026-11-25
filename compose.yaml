@@ -1,5 +1,5 @@
 x-backend: &backend
-  image: ilfa-backend:local
+  image: ${ILFA_BACKEND_IMAGE:-ilfa-backend:local}
   build:
     context: ./infra/bootstrap
     dockerfile: ../../Dockerfile
@@ -95,7 +95,7 @@ services:
       timeout: 4s
       retries: 20
   frontend:
-    image: ilfa-frontend:local
+    image: ${ILFA_FRONTEND_IMAGE:-ilfa-frontend:local}
     build:
       context: ./infra/bootstrap
       dockerfile: ../../Dockerfile

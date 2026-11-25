@@ -1,0 +1,8 @@
+# Optional local serving and training on an explicitly mounted clinic export.
+services:
+  api:
+    user: "${ILFA_MODEL_UID:?set to owner uid}:${ILFA_MODEL_GID:?set to owner gid}"
+    environment:
+      ILFA_VISIT_MODEL: /private-model/model.joblib
+    volumes:
+      - ${ILFA_MODEL_DIRECTORY:-./.ml-pilots/clinic}:/private-model:ro

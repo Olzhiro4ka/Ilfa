@@ -144,6 +144,16 @@ test('импорт XLS, кампания, события сообщения и �
   })
   expect(patient).toBe(200)
 
+  let reviewedText: string | undefined
+  if (live && process.env.ILFA_E2E_CLINICAL === '1') {
+    await page.getByRole('link', { name: 'Пациенты и сегменты', exact: true }).click()
+    await page.getByRole('button', { name: 'Тестовый Пациент', exact: true }).click()
+    await page.getByRole('button', { name: 'Рассчитать по данным пациента' }).click()
+    await expect(page.getByText(/Вероятность возврата за 90 дней/)).toBeVisible()
+    await expect(page.getByText(/greeting-name@1/)).toBeVisible()
+    reviewedText = (await page.locator('.message-text').innerText()).trim()
+  }
+
   const campaigns = page.getByRole('link', { name: 'Рассылки', exact: true })
   await campaigns.focus()
   await page.keyboard.press('Enter')
@@ -163,6 +173,20 @@ test('импорт XLS, кампания, события сообщения и �
   await expect(page.getByRole('status').filter({ hasText: 'Тестовый результат' })).toContainText('Принято провайдером')
   const approve = page.getByRole('button', { name: 'Подтвердить аудиторию и текст' })
   await expect(approve).toBeDisabled()
+  if (live) {
+    if (reviewedText !== undefined) {
+      await page.getByText('Тексты для получателей', { exact: true }).click()
+      await expect(page.locator('details .message-preview .message-text')).toContainText(reviewedText)
+    }
+    const rejected = await page.evaluate(async () => {
+      const campaign = (await (await fetch('/api/v1/campaigns')).json())[0]
+      const path = `/api/v1/campaigns/${campaign.id}`
+      const start = await fetch(`${path}/start`, { method: 'POST' })
+      const queue = await (await fetch(`${path}/messages`)).json()
+      return { status: start.status, total: queue.total }
+    })
+    expect(rejected).toEqual({ status: 409, total: 0 })
+  }
   await page.getByRole('checkbox', { name: 'Состав аудитории и текст проверены' }).check()
   await approve.click()
   await page.getByRole('button', { name: 'Запустить деморассылку' }).click()
@@ -205,6 +229,9 @@ test('импорт XLS, кампания, события сообщения и �
     await page.reload()
     const after = await page.evaluate(async id => (await (await fetch(`/api/v1/campaigns/${id}/results`)).json()).treatment, selected)
     expect(after.returned_patients).toBe(1)
+    await page.getByRole('link', { name: 'Пациенты и сегменты', exact: true }).click()
+    await page.getByRole('button', { name: 'Тестовый Пациент', exact: true }).click()
+    await expect(page.getByRole('cell', { name: 'Неизвестна', exact: true })).toBeVisible()
   }
 
 })

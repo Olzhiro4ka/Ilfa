@@ -10,6 +10,7 @@ from app.analytics.refresh import snapshot_schema
 from app.jobs import Job, JobType
 from app.jobs.store import enqueue
 
+from .blocks import invitation
 from .provider import TRANSITIONS, DemoProvider, Provider, ProviderEvent, Status
 from .templates import active_template, render
 
@@ -46,7 +47,7 @@ async def candidates(connection: AsyncConnection, record: dict) -> tuple[dict, l
     audience = await rows(
         connection,
         f"""
-        SELECT f.patient_id,
+        SELECT f.patient_id, p.given_name,
                CASE
                    WHEN f.frequency <> 1 THEN 'NOT_EXACTLY_ONE_VISIT'
                    WHEN f.recency_days < :days THEN 'FIRST_VISIT_TOO_RECENT'
@@ -54,6 +55,7 @@ async def candidates(connection: AsyncConnection, record: dict) -> tuple[dict, l
                    ELSE 'LAPSED_AFTER_FIRST_VISIT'
                END AS reason_code
         FROM {schema}.mart_patient_features f
+        JOIN patients p ON p.id = f.patient_id
         LEFT JOIN messaging_consents c ON c.patient_id = f.patient_id
         ORDER BY f.patient_id
     """,
@@ -76,6 +78,26 @@ async def candidates(connection: AsyncConnection, record: dict) -> tuple[dict, l
     return snapshot, audience
 
 
+def invitation_template(audience=()):
+    selected = invitation()
+    if selected is None:
+        raise HTTPException(409, "Нет подходящего текста. Требуется ручная проверка")
+    recipients = {}
+    for row in audience:
+        if row["assignment"] != "treatment":
+            continue
+        configured = invitation(row["given_name"] or "")
+        if configured is None:
+            raise HTTPException(409, "Есть получатель без подходящего текста. Требуется ручная проверка")
+        recipients[str(row["patient_id"])] = configured
+    return {
+        "recipient_drafts": recipients,
+        "id": "lapsed-first-visit-blocks", "version": 1, "allowed_slots": [],
+        "text": selected["text"], "rendered_text": selected["text"],
+        "blocks": selected["blocks"], "reason": selected["reason"],
+    }
+
+
 def review_token(record: dict, snapshot: dict, template: dict, audience: list[dict]) -> str:
     content = json.dumps([record["revision"], snapshot, template, audience], default=str, sort_keys=True)
     return sha256(content.encode()).hexdigest()
@@ -87,7 +109,7 @@ async def approve(connection: AsyncConnection, record: dict, actor: str, expecte
     if record["status"] != "draft":
         raise HTTPException(409, "Кампания недоступна для утверждения")
     snapshot, audience = await candidates(connection, record)
-    template = active_template()
+    template = invitation_template(audience) if expected_review is not None else active_template()
     if expected_review is not None and review_token(record, snapshot, template, audience) != expected_review:
         raise HTTPException(409, "Состав аудитории или настройки изменились. Повторите проверку")
     if audience:
@@ -260,11 +282,12 @@ async def send(
         )
     else:
         template = record["template"]
-        message_text = (
-            render(template, given_name or "")
-            if "greeting" in template["allowed_slots"]
-            else template["rendered_text"]
-        )
+        if "recipient_drafts" in template:
+            message_text = template["recipient_drafts"][str(message["patient_id"])]["text"]
+        else:
+            message_text = render(template, given_name or "") if "greeting" in template[
+                "allowed_slots"
+            ] else template["rendered_text"]
         for event in await provider.submit(connection, message_id, message_text):
             await record_event(connection, event)
     await complete_if_drained(connection, campaign_id)

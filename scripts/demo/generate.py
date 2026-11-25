@@ -20,6 +20,6 @@ for index in range(24):
         surname=f"Тестовый{index}",
     )
 writer["create"](
-    "return.xls", 920000, today.strftime("%d.%m.%Y"), [("Осмотр", "Демо врач", 1, 1200, 1200)]
+    "return.xls", 920000, today.strftime("%d.%m.%Y"), []
 )
 print(f"Synthetic data: 24 old first visits, return visit {today}; snapshot uses current date.")

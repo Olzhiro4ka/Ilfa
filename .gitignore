@@ -16,3 +16,5 @@ vps/
 artifacts/
 frontend/test-results/
 frontend/playwright-report/
+
+/.ml-pilots/

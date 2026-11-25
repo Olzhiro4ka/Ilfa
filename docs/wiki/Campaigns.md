@@ -28,3 +28,5 @@
 его настройка описана в [ADR](../adr/0001-demo-auth.md).
 
 [API и переходы состояний](../contracts/domain.md) · [OpenAPI](../contracts/openapi.json)
+
+[Точный текст сообщения и путь от черновика до отчёта](Messaging-Flow.md)

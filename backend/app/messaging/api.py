@@ -8,7 +8,7 @@ from secrets import compare_digest
 from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse
 from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy import text
@@ -21,7 +21,6 @@ from app.db.database import engine
 from . import service
 from .provider import DemoProvider, ProviderEvent, Status
 from .results import results
-from .templates import active_template
 
 router = APIRouter(prefix="/api/v1", tags=["messaging"])
 viewer = Depends(require_role(Role.viewer))
@@ -51,6 +50,8 @@ class TemplateView(BaseModel):
     allowed_slots: list[str]
     text: str
     rendered_text: str
+    blocks: list[str] | None = None
+    reason: str | None = None
 
 
 class CampaignView(CampaignCreate):
@@ -84,6 +85,7 @@ class DemoView(BaseModel):
 
 
 class AudienceExample(BaseModel):
+    blocks: list[str] | None = None
     patient_id: UUID
     assignment: Literal["treatment", "control", "excluded"]
     reason_code: str
@@ -242,7 +244,7 @@ async def update_draft(campaign_id: UUID, body: DraftUpdate, request: Request, c
 @router.post("/campaigns/{campaign_id}/demo-test", dependencies=[operator], response_model=DemoTest)
 async def demo_test(campaign_id: UUID, connection: Conn):
     record = await service.campaign(connection, campaign_id)
-    template = record["template"] or active_template()
+    template = record["template"] or service.invitation_template()
     # A fixed synthetic key drives the provider's acceptance path. No patient is addressed.
     events = DemoProvider().initial_events(UUID(int=5), datetime.now(UTC))
     return {**service.DEMO, "status": events[0].status, "template": template}
@@ -269,11 +271,12 @@ async def get_campaign(campaign_id: UUID, connection: Conn):
 
 
 @router.post("/campaigns/{campaign_id}/preview", dependencies=[operator], response_model=Preview)
-async def preview(campaign_id: UUID, connection: Conn):
+async def preview(campaign_id: UUID, connection: Conn, response: Response):
+    response.headers["Cache-Control"] = "no-store"
     record = await service.campaign(connection, campaign_id, lock=True)
     if record["approved_at"] is None:
         snapshot, audience = await service.candidates(connection, record)
-        template = active_template()
+        template = service.invitation_template(audience)
     else:
         snapshot = {"version": record["snapshot_version"], "as_of_date": record["as_of_date"]}
         audience = await service.rows(
@@ -286,15 +289,20 @@ async def preview(campaign_id: UUID, connection: Conn):
         )
         template = record["template"]
     examples = []
-    for assignment in ("treatment", "control", "excluded"):
-        example = next((row for row in audience if row["assignment"] == assignment), None)
-        if example:
-            examples.append(
-                {
-                    **example,
-                    "text": template["rendered_text"] if assignment == "treatment" else None,
-                }
-            )
+    recipient_drafts = template.get("recipient_drafts")
+    for row in audience:
+        assignment = row["assignment"]
+        if assignment != "treatment" or recipient_drafts is None:
+            if any(example["assignment"] == assignment for example in examples):
+                continue
+        selected = (recipient_drafts or {}).get(str(row["patient_id"]))
+        examples.append({
+            **row,
+            "text": selected["text"] if selected else (
+                template["rendered_text"] if assignment == "treatment" else None
+            ),
+            "blocks": selected["blocks"] if selected else None,
+        })
     return {
         **service.DEMO,
         **snapshot,

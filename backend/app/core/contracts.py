@@ -62,7 +62,7 @@ class ImportSummary(BaseModel):
 class VisitSummary(BaseModel):
     id: UUID
     visit_date: date
-    revenue: Money
+    revenue: Money | None
 
 
 class ProviderEvent(BaseModel):
