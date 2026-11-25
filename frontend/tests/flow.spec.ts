@@ -108,6 +108,7 @@ async function installFixtureApi(page: Page) {
 
 const live = Boolean(process.env.ILFA_A10_URL)
 test('импорт XLS, кампания, события сообщения и окно результата', async ({ page }) => {
+  if (live) test.setTimeout(600_000)
   if (!live) await installFixtureApi(page)
   await page.goto('/#imports')
   if (live) await page.getByRole('button', { name: 'Войти', exact: true }).click()
@@ -116,7 +117,7 @@ test('импорт XLS, кампания, события сообщения и �
   ])
   await page.getByRole('button', { name: 'Загрузить и запустить импорт' }).click()
   const batch = page.getByRole('heading', { name: 'Состояние пачки' }).locator('..')
-  await expect(batch.getByText('Готово', { exact: true })).toBeVisible()
+  await expect(batch.getByText('Готово', { exact: true })).toBeVisible({ timeout: live ? 240_000 : 5_000 })
   const report = page.getByRole('heading', { name: 'Отчёт по файлам' }).locator('..')
   await expect(report.getByText('Импортирован', { exact: true })).toBeVisible()
   await expect(report.getByText('Дубликат', { exact: true })).toBeVisible()
@@ -216,7 +217,7 @@ test('импорт XLS, кампания, события сообщения и �
     await page.getByRole('link', { name: 'Данные и импорт', exact: true }).click()
     await page.getByLabel('Файлы XLS').setInputFiles(process.env.ILFA_A10_RETURN_XLS!)
     await page.getByRole('button', { name: 'Загрузить и запустить импорт' }).click()
-    await expect(page.getByRole('heading', { name: 'Состояние пачки' }).locator('..').getByText('Готово', { exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Состояние пачки' }).locator('..').getByText('Готово', { exact: true })).toBeVisible({ timeout: 240_000 })
     await expect.poll(async () => page.evaluate(async id =>
       (await (await fetch(`/api/v1/campaigns/${id}/results`)).json()).treatment.visits, selected),
       { timeout: 70000 }).toBe(1)
