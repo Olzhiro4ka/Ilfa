@@ -3,14 +3,23 @@ import { api, ApiError, type Schema } from './api'
 import { employeeName } from './staff'
 import { announceSuccess, Content, Counts, date, Empty, label, money, number, Panel, poll, Problem, Table, time, useResource } from './ui'
 
+const scenarioName = 'Пригласить на повторный визит'
+const audienceRule = 'Один визит в загруженной истории, прошло не менее 180 дней, есть согласие на связь.'
+
 const loadCampaigns = (signal: AbortSignal) => api('/api/v1/campaigns', 'get', { signal })
 
 export function Campaigns({ canEdit, showMessages }: { canEdit: boolean; showMessages: (id: string) => void }) {
   const campaigns = useResource(loadCampaigns, poll)
   const [id, setId] = useState(() => new URLSearchParams(location.hash.split('?')[1]).get('campaign') ?? '')
   const creationKey = useRef('')
+  const [creating, setCreating] = useState(false)
+  const detailHeading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    if (id) detailHeading.current?.focus()
+  }, [id])
   function select(id: string) {
     if (!window.dispatchEvent(new Event('ilfa-signout', { cancelable: true }))) return
+    setCreating(false)
     setId(id)
     history.replaceState(null, '', id ? `#campaigns?campaign=${encodeURIComponent(id)}` : '#campaigns')
   }
@@ -18,16 +27,28 @@ export function Campaigns({ canEdit, showMessages }: { canEdit: boolean; showMes
   const [busy, setBusy] = useState(false)
 
   return <>
-    {canEdit && <Panel title="Новая кампания">
+    <div className="campaign-toolbar">
+      <p className="notice">Деморежим · Пациенты не получат сообщения</p>
+      {canEdit && <button className="primary" type="button" disabled={busy} aria-expanded={creating} onClick={() => {
+        if (busy) return
+        if (!creating && !window.dispatchEvent(new Event('ilfa-signout', { cancelable: true }))) return
+        if (!creating) {
+          setId('')
+          history.replaceState(null, '', '#campaigns')
+        }
+        setCreating(!creating)
+      }}>{creating ? 'Закрыть форму' : 'Новая рассылка'}</button>}
+    </div>
+    {creating && canEdit && <Panel title="Новая рассылка">
       <form onSubmit={async event => {
         event.preventDefault()
-        const fields = new FormData(event.currentTarget)
+        if (busy) return
         setBusy(true)
         setError(undefined)
         creationKey.current ||= crypto.randomUUID()
         try {
           const campaign = await api('/api/v1/campaigns', 'post', { body: {
-            window_days: Number(fields.get('days')), control_percent: Number(fields.get('control')), creation_key: creationKey.current,
+            window_days: 30, control_percent: 0, creation_key: creationKey.current,
           } })
           creationKey.current = ''
           select(campaign.id)
@@ -35,22 +56,21 @@ export function Campaigns({ canEdit, showMessages }: { canEdit: boolean; showMes
           campaigns.refresh()
         } catch (failure) { setError(failure) } finally { setBusy(false) }
       }}>
-        <label>Цель и повод <select><option>Возврат после первого визита</option></select></label>
-        <p>Аудитория этого сценария — пациенты с одним визитом не менее 180 дней назад и с действующим согласием на связь.</p>
-        <div className="actions">
-          <label>Окно наблюдения, дней <input type="number" name="days" min="1" max="365" defaultValue="30" required/></label>
-          <label>Контрольная группа, % <input type="number" name="control" min="0" max="99" defaultValue="0" required/></label>
-        </div>
+        <div className="scenario-card"><strong>{scenarioName}</strong><p>{audienceRule}</p></div>
         <Problem error={error}/>
         <button className="primary" disabled={busy}>{busy ? 'Создание…' : 'Создать черновик'}</button>
       </form>
     </Panel>}
-    {id && <Campaign key={id} id={id} canEdit={canEdit} changed={campaigns.refresh} showMessages={showMessages}/>}
-    <Panel title="Список кампаний"><Content value={campaigns}>{data => <Table headings={['Создана', 'Статус', 'Окно, дней']} rows={data.map(item => ({
-      key: item.id, cells: [<button className="link" aria-expanded={id === item.id} onClick={() => select(id === item.id ? '' : item.id)}>
-        {time(item.created_at)}
-      </button>, label(item.status), item.window_days],
-    }))}/>}</Content></Panel>
+    {id && <section className="panel" aria-labelledby="campaign-detail">
+      <h2 id="campaign-detail" ref={detailHeading} tabIndex={-1}>{scenarioName}</h2>
+      <Campaign key={id} id={id} canEdit={canEdit} changed={campaigns.refresh} showMessages={showMessages}/>
+    </section>}
+    <Panel title="Список кампаний"><Content value={campaigns}>{data => data.length ?
+      <Table headings={['Сценарий', 'Создана', 'Статус']} rows={data.map(item => ({
+        key: item.id, cells: [<button className="link" aria-expanded={id === item.id} onClick={() => select(id === item.id ? '' : item.id)}>
+          {scenarioName}
+        </button>, time(item.created_at), <span className="status">{label(item.status)}</span>],
+      }))}/> : <p className="empty">Рассылок пока нет.</p>}</Content></Panel>
   </>
 }
 
@@ -80,7 +100,7 @@ function DraftEditor({ data, saved }: { data: Schema<'CampaignView'>; saved: () 
 
   if (data.status !== 'draft' && !draft) return null
   return <details>
-    <summary>Настройки черновика</summary>
+    <summary>Настройки оценки</summary>
     <form onSubmit={async event => {
       event.preventDefault()
       if (!draft || conflict || busy) return
@@ -96,7 +116,7 @@ function DraftEditor({ data, saved }: { data: Schema<'CampaignView'>; saved: () 
       {conflict && <p className="problem" role="alert">Кампания изменилась. Текущая версия {revision},
         окно {data.window_days} дней, контроль {data.control_percent}%. Ваши значения сохранены в форме.</p>}
       <div className="actions">
-        <label>Окно наблюдения, дней <input type="number" min="1" max="365" required value={fields.window_days || ''}
+        <label>Сколько дней после запуска считать повторные визиты <input type="number" min="1" max="365" required value={fields.window_days || ''}
           onChange={event => setDraft({ ...fields, window_days: Number(event.target.value) })}/></label>
         <label>Контрольная группа, % <input type="number" min="0" max="99" required value={fields.control_percent}
           onChange={event => setDraft({ ...fields, control_percent: Number(event.target.value) })}/></label>
@@ -106,6 +126,7 @@ function DraftEditor({ data, saved }: { data: Schema<'CampaignView'>; saved: () 
           setDraft({ ...fields, expected_revision: revision }); setError(undefined)
         }}>Применить мои значения к новой версии</button>}
       </div>
+      <p className="muted">Контрольная группа нужна для сравнения. Эти пациенты не получат сообщение.</p>
       <Problem error={error}/>
     </form>
   </details>
@@ -130,6 +151,7 @@ function Campaign({ id, canEdit, changed, showMessages }: { id: string; canEdit:
       const options = { params: { campaign_id: id } }
       if (next === 'preview') {
         setPreview(undefined)
+        setTest(undefined)
         setConfirmed(false)
         setPreview(await api('/api/v1/campaigns/{campaign_id}/preview', 'post', options))
       } else if (next === 'demo-test') {
@@ -142,7 +164,7 @@ function Campaign({ id, canEdit, changed, showMessages }: { id: string; canEdit:
         } else if (next === 'approve') return
         else if (next === 'cancel') await api('/api/v1/campaigns/{campaign_id}/cancel', 'post', options)
         else await api('/api/v1/campaigns/{campaign_id}/start', 'post', options)
-        setPreview(undefined)
+        if (next !== 'approve') setPreview(undefined)
         setConfirmed(false)
         campaign.refresh()
         changed()
@@ -157,39 +179,68 @@ function Campaign({ id, canEdit, changed, showMessages }: { id: string; canEdit:
     } finally { setBusy(false) }
   }
 
-  return <Panel title="Подготовка кампании"><Content value={campaign}>{data => <>
-    <div className="actions"><strong>{data.status === 'completed' ? 'Обработка завершена' : label(data.status)}</strong>
-      {data.as_of_date && <span>Срез от {date(data.as_of_date)}</span>}</div>
-    {data.updated_by && <p className="muted">Последняя правка · {employeeName(data.updated_by)} · {time(data.updated_at)}</p>}
-    {canEdit && <DraftEditor data={data} saved={() => { setPreview(undefined); setTest(undefined); setConfirmed(false); campaign.refresh(); changed() }}/>}
-    {data.status === 'draft' && <p>Проверьте аудиторию и демо-тест, затем подтвердите состав.</p>}
-    {data.status === 'approved' && <p>Аудитория и шаблон зафиксированы. Запуск включит обработку демо-заданий.</p>}
-    {data.template && <p className="message-text">{data.template.rendered_text}</p>}
-    <Problem error={error}/>
-    {busy && <p role="status">Выполняется запрос…</p>}
-    {canEdit && ['draft', 'approved'].includes(data.status) && <>
-      <button onClick={() => void action('preview')} disabled={busy}>{data.status === 'draft' ? 'Предпросмотр и состав' : 'Посмотреть утверждённый состав'}</button>
-      {preview && <div className="preview">
-        <h3>Состав аудитории</h3>
-        <p>Срез от {date(preview.as_of_date)} · Шаблон v{preview.template.version}</p>
-        <p className="message-text">{preview.template.rendered_text}</p>
-        <Counts values={{ treatment: preview.assignments.treatment ?? 0, excluded: preview.assignments.excluded ?? 0,
-          control: preview.assignments.control ?? 0 }}/>
-        <h3>Причины исключения</h3><Counts values={preview.reason_counts}/>
-        <p>Шаблон «Возврат после первого визита» подставляет название клиники. Персональные поля не используются.</p>
-        {data.status === 'draft' && <><button disabled={busy} onClick={() => void action('demo-test')}>Выполнить демо-тест</button>
-          {test && <p className="notice" role="status">Тестовый результат · {label(test.status)} · шаблон v{test.template.version}. Получатель синтетический.</p>}</>}
-        {data.status === 'draft' && <><label className="check"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)}/> Состав аудитории и шаблон проверены</label>
-        <button className="primary" disabled={busy || !confirmed || !preview.review_token} onClick={() => void action('approve')}>Подтвердить кампанию</button></>}
-      </div>}
-    </>}
-    {canEdit && data.status === 'approved' && <button className="primary" disabled={busy} onClick={() => void action('start')}>Запустить кампанию</button>}
-    {canEdit && ['approved', 'running'].includes(data.status) && <button disabled={busy}
-      onClick={() => {
-        if (window.confirm('Остановить обработку? Сообщения, которые провайдер уже принял, останутся в истории.')) void action('cancel')
-      }}>Остановить кампанию</button>}
-    {data.started_at && <button onClick={() => showMessages(id)}>Открыть сообщения</button>}
-  </>}</Content></Panel>
+  return <Content value={campaign}>{data => {
+    const template = preview?.template ?? data.template
+    return <>
+      <div className="campaign-meta">
+        <span className="status">{data.status === 'completed' ? 'Обработка завершена' : label(data.status)}</span>
+        {data.updated_by && <span className="muted">Последняя правка · {employeeName(data.updated_by)} · {time(data.updated_at)}</span>}
+      </div>
+      <Problem error={error}/>
+      {busy && <p role="status">Выполняется запрос…</p>}
+      <div className="campaign-review">
+        <section>
+          <h3>1. Кому отправим</h3>
+          <p>{audienceRule}</p>
+          {(preview || data.as_of_date) && <p className="muted">Аудитория по данным на {date(preview?.as_of_date ?? data.as_of_date)}</p>}
+          {preview && <>
+            <dl className="audience-counts">
+              <div><dt>Получат сообщение</dt><dd>{number.format(preview.assignments.treatment ?? 0)}</dd></div>
+              <div><dt>Не получат</dt><dd>{number.format((preview.assignments.excluded ?? 0) + (preview.assignments.control ?? 0))}</dd></div>
+            </dl>
+            <details><summary>Почему часть пациентов не получит сообщение</summary>
+              {!!preview.assignments.control && <p>В контрольной группе · {number.format(preview.assignments.control)}</p>}
+              <Counts values={Object.fromEntries(Object.entries(preview.reason_counts).filter(([reason]) => reason !== 'LAPSED_AFTER_FIRST_VISIT'))}/>
+              {!preview.assignments.excluded && !preview.assignments.control && <p>Все подходящие пациенты включены.</p>}
+            </details>
+          </>}
+          {canEdit && ['draft', 'approved'].includes(data.status) && <button onClick={() => void action('preview')} disabled={busy}>
+            {data.status === 'draft' ? 'Рассчитать аудиторию и показать текст' : 'Посмотреть утверждённый состав'}
+          </button>}
+        </section>
+        <section>
+          <h3>2. Что увидит пациент</h3>
+          {template ? <div className="message-preview">
+            <strong>Стоматология «Ильфа»</strong>
+            <p className="message-text">{template.rendered_text}</p>
+            <small className="muted">Шаблон v{template.version}{template.allowed_slots.includes('greeting') && ' · имя в примере вымышленное'}</small>
+          </div> : <p className="muted">После расчёта здесь появится текст сообщения.</p>}
+          {canEdit && data.status === 'draft' && preview && <>
+            <button disabled={busy} onClick={() => void action('demo-test')}>Проверить на тестовом получателе</button>
+            {test && <p className="notice" role="status">Тестовый результат · {label(test.status)} · шаблон v{test.template.version}. Получатель синтетический.</p>}
+          </>}
+        </section>
+      </div>
+      {canEdit && <DraftEditor data={data} saved={() => { setPreview(undefined); setTest(undefined); setConfirmed(false); campaign.refresh(); changed() }}/>}
+      {canEdit && ['draft', 'approved', 'running'].includes(data.status) && <section className="campaign-launch">
+        <h3>3. Проверка и запуск</h3>
+        {data.status === 'draft' && (preview ? <>
+          <p>Получат сообщение · {number.format(preview.assignments.treatment ?? 0)}. Отправка в деморежиме.</p>
+          <label className="check"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)}/> Состав аудитории и текст проверены</label>
+          <button className="primary" disabled={busy || !confirmed || !preview.review_token} onClick={() => void action('approve')}>Подтвердить аудиторию и текст</button>
+        </> : <p>Рассчитайте аудиторию и проверьте сообщение перед подтверждением.</p>)}
+        {data.status === 'approved' && <>
+          <p>Аудитория и текст подтверждены.{preview && <> В списке на отправку · {number.format(preview.assignments.treatment ?? 0)}.</>} Пациенты не получат сообщения.</p>
+          <button className="primary" disabled={busy} onClick={() => void action('start')}>Запустить деморассылку</button>
+        </>}
+        {['approved', 'running'].includes(data.status) && <button disabled={busy}
+          onClick={() => {
+            if (window.confirm('Остановить обработку? Сообщения, которые провайдер уже принял, останутся в истории.')) void action('cancel')
+          }}>Остановить рассылку</button>}
+      </section>}
+      {data.started_at && <button onClick={() => showMessages(id)}>Открыть историю и результаты</button>}
+    </>
+  }}</Content>
 }
 
 const statuses = ['all', 'queued', 'accepted', 'delivered', 'failed', 'unknown', 'skipped'] as const
@@ -221,12 +272,12 @@ function Results({ id }: { id: string }) {
   return <Panel title="Результаты кампании"><button onClick={results.refresh}>Обновить результаты</button>
     <Content value={results}>{data => <>
       <p>{data.metric_label}</p>
-      <dl className="facts">
-        <div><dt>Начало окна</dt><dd>{date(data.window_start)}</dd></div>
-        <div><dt>Конец окна (исключая)</dt><dd>{date(data.window_end_exclusive)}</dd></div>
-        <div><dt>Принято провайдером</dt><dd>{data.accepted}</dd></div>
-        <div><dt>Доставлено</dt><dd>{data.delivered}</dd></div>
+      <dl className="audience-counts results-summary">
+        <div><dt>Доставлено</dt><dd>{number.format(data.delivered)}</dd></div>
+        <div><dt>Вернулись на приём</dt><dd>{number.format(data.treatment.returned_patients)}</dd></div>
       </dl>
+      <p>Считаем повторные визиты с {date(data.window_start)} до {date(data.window_end_exclusive)}. Последняя дата в подсчёт не входит.</p>
+      <p className="muted">Принято провайдером · {number.format(data.accepted)}</p>
       <Table headings={['Группа', 'Назначено', 'Вернулись', 'Визиты', 'Доля возврата, %']} rows={[
         { name: 'Получатели', group: data.treatment }, { name: 'Контроль', group: data.control },
       ].filter(item => item.name !== 'Контроль' || data.control_enabled).map(({ name, group }) => ({

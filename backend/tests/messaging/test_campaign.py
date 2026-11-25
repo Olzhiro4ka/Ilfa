@@ -45,7 +45,12 @@ def test_demo_outcomes_and_template():
     assert TRANSITIONS[Status.DELIVERED] == set()
     assert Status.UNKNOWN not in TRANSITIONS[Status.ACCEPTED]
     assert Status.FAILED in TRANSITIONS[Status.UNKNOWN]
-    assert "Ильфа" in active_template()["rendered_text"]
+    template = active_template()
+    assert template["rendered_text"].startswith("Здравствуйте, Анна!")
+    assert "Ильфа" in template["rendered_text"]
+    assert render(template, "  Мария   Ивановна ").startswith("Здравствуйте, Мария Ивановна!")
+    assert render(template, " ").startswith("Здравствуйте!\n")
+    assert "Анна" not in render(template, "Мария")
     with pytest.raises(ValueError, match="Invalid template slot"):
         render({"allowed_slots": ["clinic"], "text": "{clinic.upper}"})
 
