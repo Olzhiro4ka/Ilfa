@@ -361,3 +361,28 @@ test('рабочие экраны в четырёх размерах и недо
   await expect(page.getByRole('alert')).toContainText('Связь с API прервалась')
   await expect(page.getByRole('heading', { name: 'Загрузите данные для первого среза' })).toHaveCount(0)
 })
+
+test('обзор сворачивает длинную таблицу и переключает страницы по 25 или 50 строк', async ({ page }) => {
+  test.skip(live, 'Длинная таблица проверяется на синтетическом ответе.')
+  await installFixtureApi(page)
+  await page.route('**/api/v1/overview', route => route.fulfill({ json: {
+    snapshot: { as_of_date: '2026-11-24' },
+    visit_count: 60, patient_count: 60, revenue: '60.00',
+    visits_daily: [], visits_monthly: [], ltv_cohorts: [],
+    service_revenue: Array.from({ length: 60 }, (_, index) => ({
+      service_name: `Услуга ${index + 1}`, quantity: '1', revenue: '1.00',
+    })),
+  } }))
+  await page.goto('/#overview')
+  const section = page.locator('details').filter({ hasText: 'Выручка по услугам' })
+  await expect(section.getByRole('table')).toBeHidden()
+  await section.locator('summary').click()
+  await expect(section.getByRole('row')).toHaveCount(26)
+  await section.getByRole('button', { name: 'Далее' }).click()
+  await expect(section.getByRole('cell', { name: 'Услуга 26', exact: true })).toBeVisible()
+  await section.getByLabel('Строк на странице').selectOption('50')
+  await expect(section.getByRole('row')).toHaveCount(51)
+  await section.getByRole('button', { name: 'Далее' }).click()
+  await expect(section.getByRole('row')).toHaveCount(11)
+  await expect(section.getByRole('button', { name: 'Далее' })).toBeDisabled()
+})

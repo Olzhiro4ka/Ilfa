@@ -101,12 +101,12 @@ export function Table({ headings, rows }: { headings: string[]; rows: { key: str
 }
 
 export const pageSize = 20
-export function Pages({ offset, total, change }: { offset: number; total: number; change: (offset: number) => void }) {
-  if (total <= pageSize && !offset) return null
+export function Pages({ offset, total, change, size = pageSize }: { offset: number; total: number; change: (offset: number) => void; size?: number }) {
+  if (total <= size && !offset) return null
   return <div className="actions">
-    <button disabled={!offset} onClick={() => change(Math.max(0, offset - pageSize))}>Назад</button>
-    <span aria-live="polite">{total ? Math.min(offset + 1, total) : 0}–{Math.min(offset + pageSize, total)} из {total}</span>
-    <button disabled={offset + pageSize >= total} onClick={() => change(offset + pageSize)}>Далее</button>
+    <button disabled={!offset} onClick={() => change(Math.max(0, offset - size))}>Назад</button>
+    <span aria-live="polite">{total ? Math.min(offset + 1, total) : 0}–{Math.min(offset + size, total)} из {total}</span>
+    <button disabled={offset + size >= total} onClick={() => change(offset + size)}>Далее</button>
   </div>
 }
 

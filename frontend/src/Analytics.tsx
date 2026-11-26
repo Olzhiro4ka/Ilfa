@@ -1,9 +1,26 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useState, type ComponentProps } from 'react'
 import { api, type Schema } from './api'
 import { Content, date, Empty, money, number, Pages, pageSize, Panel, poll, Problem, label, time, segmentNames, Table, useResource } from './ui'
 
 const loadOverview = (signal: AbortSignal) => api('/api/v1/overview', 'get', { signal })
 const loadSegments = (signal: AbortSignal) => api('/api/v1/segments', 'get', { signal, query: { limit: 20 } })
+
+function DashboardTable({ title, headings, rows }: ComponentProps<typeof Table> & { title: string }) {
+  const [size, setSize] = useState(25)
+  const [offset, setOffset] = useState(0)
+  const start = Math.min(offset, Math.max(0, Math.ceil(rows.length / size) - 1) * size)
+  return <details className="panel">
+    <summary>{title} · {number.format(rows.length)}</summary>
+    {rows.length > 25 && <div className="actions">
+      <label>Строк на странице <select value={size} onChange={event => {
+        setSize(Number(event.target.value))
+        setOffset(0)
+      }}><option value={25}>25</option><option value={50}>50</option></select></label>
+    </div>}
+    <Table headings={headings} rows={rows.slice(start, start + size)}/>
+    <Pages offset={start} total={rows.length} change={setOffset} size={size}/>
+  </details>
+}
 
 function Trend({ title, points }: { title: string; points: { period: string; day: string; value: number; display: string }[] }) {
   let minimum = 0
@@ -27,9 +44,9 @@ function Trend({ title, points }: { title: string; points: { period: string; day
         {points.length <= 32 && points.map((point, index) => <circle className="dot" key={point.period} cx={x(index)} cy={y(point.value)} r="3"/>)}
       </svg>
       <div className="chart-endpoints"><span>{points[0].period} · {points[0].display}</span><span>{points.at(-1)?.period} · {points.at(-1)?.display}</span></div>
-      <details><summary>Значения графика</summary><Table headings={['Период', 'Значение']} rows={points.map(point => ({
+      <DashboardTable title="Значения графика" headings={['Период', 'Значение']} rows={points.map(point => ({
         key: point.period, cells: [point.period, point.display],
-      }))}/></details>
+      }))}/>
     </> : <Empty/>}
   </Panel>
 }
@@ -112,13 +129,13 @@ export function Overview({ employeeId }: { employeeId?: string | null }) {
           <Trend title="Визиты по времени" points={series.map(item => ({ period: item.period, day: item.day, value: item.visit_count, display: number.format(item.visit_count) }))}/>
           <Trend title="Известные начисления по времени" points={series.map(item => ({ period: item.period, day: item.day, value: Number(item.revenue), display: money(item.revenue) }))}/>
         </div>
-        <Panel title="Выручка по услугам"><Table headings={['Услуга', 'Количество', 'Выручка']} rows={data.service_revenue.map(item => ({
+        <DashboardTable title="Выручка по услугам" headings={['Услуга', 'Количество', 'Выручка']} rows={data.service_revenue.map(item => ({
           key: item.service_name, cells: [item.service_name, item.quantity, money(item.revenue)],
-        }))}/></Panel>
-        <Panel title="Когорты LTV"><Table headings={['Когорта', 'Горизонт, дней', 'Пациенты', 'Выручка на пациента']} rows={data.ltv_cohorts.map(item => ({
+        }))}/>
+        <DashboardTable title="Когорты LTV" headings={['Когорта', 'Горизонт, дней', 'Пациенты', 'Выручка на пациента']} rows={data.ltv_cohorts.map(item => ({
           key: `${item.cohort_month}-${item.horizon_days}`,
           cells: [item.cohort_month.slice(0, 7), item.horizon_days, item.cohort_size, money(item.revenue_per_patient)],
-        }))}/></Panel>
+        }))}/>
       </>
     }}</Content>
     <Panel title="Размеры сегментов"><Content value={segments}>{data => <>
