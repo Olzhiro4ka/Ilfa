@@ -256,13 +256,17 @@ function Campaign({ id, canEdit, changed, showMessages }: { id: string; canEdit:
 
 const statuses = ['all', 'queued', 'accepted', 'delivered', 'failed', 'unknown', 'skipped'] as const
 type Status = typeof statuses[number]
-function Events({ id }: { id: string }) {
+function Events({ id, focusOnOpen }: { id: string; focusOnOpen: boolean }) {
   const [offset, setOffset] = useState(0)
   const load = useCallback((signal: AbortSignal) => api('/api/v1/messages/{message_id}/events', 'get', {
     params: { message_id: id }, query: { limit: 50, offset }, signal,
   }), [id, offset])
-  const events = useResource(load)
-  return <Panel title="История событий"><button onClick={events.refresh}>Обновить события</button>
+  const events = useResource(load, poll)
+  const heading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    if (focusOnOpen) heading.current?.focus()
+  }, [focusOnOpen])
+  return <Panel title="История событий" headingRef={heading}><button onClick={events.refresh}>Обновить события</button>
     <Content value={events}>{data => <>
       <Table headings={['Событие', 'Время события', 'Получено сервером']} rows={data.items.map(item => ({
         key: item.provider_event_id, cells: [label(item.status), time(item.occurred_at), time(item.received_at)],
@@ -306,10 +310,10 @@ function Results({ id }: { id: string }) {
   </Panel>
 }
 
-function MessageList({ id }: { id: string }) {
+function MessageList({ id, initialMessage }: { id: string; initialMessage: string }) {
   const [status, setStatus] = useState<Status>('all')
   const [offset, setOffset] = useState(0)
-  const [message, setMessage] = useState('')
+  const [message, setMessage] = useState(initialMessage)
   const load = useCallback((signal: AbortSignal) => api('/api/v1/campaigns/{campaign_id}/messages', 'get', {
     params: { campaign_id: id }, query: { limit: 50, offset, status: status === 'all' ? undefined : status }, signal,
   }), [id, offset, status])
@@ -333,19 +337,19 @@ function MessageList({ id }: { id: string }) {
         </div>
       </>}</Content>
     </Panel>
-    {message && <Events key={message} id={message}/>}
+    {message && <Events key={message} id={message} focusOnOpen={message === initialMessage}/>}
     <Results id={id}/>
   </>
 }
 
-export function Messages({ id, select, canEdit }: { id: string; select: (id: string) => void; canEdit: boolean }) {
+export function Messages({ id, messageId, select, canEdit }: { id: string; messageId: string; select: (id: string) => void; canEdit: boolean }) {
   const campaigns = useResource(loadCampaigns, poll)
   return <>
     <Panel title="Выбор кампании"><Content value={campaigns}>{data => data.length ? <label>Кампания <select value={id} onChange={event => select(event.target.value)}>
       <option value="">Выберите кампанию</option>
       {data.map(campaign => <option key={campaign.id} value={campaign.id}>{time(campaign.created_at)} · {label(campaign.status)} · {campaign.id.slice(0, 8)}</option>)}
     </select></label> : <Empty>Создайте кампанию, чтобы просмотреть сообщения и результаты.</Empty>}</Content></Panel>
-    {id && (canEdit ? <MessageList key={id} id={id}/> : <>
+    {id && (canEdit ? <MessageList key={`${id}/${messageId}`} id={id} initialMessage={messageId}/> : <>
       <p className="notice">Доступны сводные результаты. Для просмотра отдельных сообщений нужна роль сотрудника.</p>
       <Results key={id} id={id}/>
     </>)}
