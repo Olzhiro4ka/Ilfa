@@ -55,6 +55,7 @@ async function installFixtureApi(page: Page) {
     }
     if (path === `imports/${batchId}/finalize`) { finalized = true; return reply({ import_id: batchId }, 202) }
     if (path === `imports/${batchId}/report`) return reply({ counts: {}, reason_counts: { XLS_CORRUPT: 1 } })
+    if (path === 'invitations') return reply({ items: [], total: 0, limit: 10, offset: 0 })
     if (path === 'patients') return reply({ items: [{ patient_id: patientId }] })
     if (path === `patients/${patientId}/messaging-consent`) {
       consent = request.method() === 'PUT' && request.postDataJSON().granted === true
@@ -84,9 +85,12 @@ async function installFixtureApi(page: Page) {
       campaign = { ...campaign, status: 'completed', started_at: moment }
       return reply(campaign)
     }
-    if (path === `campaigns/${campaignId}/messages`) return reply({
-      ...demo, items: [{ id: messageId, patient_id: patientId, status: 'delivered', skip_reason: null }],
-    } satisfies Schema<'MessageHistory'>)
+    if (path === `campaigns/${campaignId}/messages`) {
+      const status = url.searchParams.get('status')
+      const items: Schema<'MessageView'>[] = status && status !== 'delivered'
+        ? [] : [{ id: messageId, patient_id: patientId, status: 'delivered', skip_reason: null }]
+      return reply({ ...demo, items, total: items.length } satisfies Schema<'MessageHistory'>)
+    }
     if (path === `messages/${messageId}/events`) return reply({
       ...demo, items: [
         { provider_event_id: 'demo-1', status: 'accepted', occurred_at: moment, received_at: moment },
@@ -242,6 +246,9 @@ test('обзор сохраняет доступные данные при ча�
   await page.route('**/api/v1/session', route => route.fulfill({ json: { role: 'operator', local_demo: false } }))
   await page.route('**/api/v1/overview', route => route.fulfill({
     json: { snapshot: null }, status: 200,
+  }))
+  await page.route('**/api/v1/invitations?*', route => route.fulfill({
+    json: { items: [], total: 0, limit: 10, offset: 0 },
   }))
   await page.route('**/api/v1/segments?*', route => route.fulfill({
     json: { error: { code: 'forbidden' } }, status: 403, headers: { 'x-request-id': 'demo-request' },
