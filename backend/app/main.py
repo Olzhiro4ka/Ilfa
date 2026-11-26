@@ -24,6 +24,7 @@ from app.db.database import check_revision
 from app.ingestion.api import router as imports_router
 from app.ingestion.service import ImportErrorResponse
 from app.ingestion.storage import StorageUnavailable
+from app.invitations.api import router as invitations_router
 from app.messaging.api import router as messaging_router
 from app.messaging.invitations import InvitationConflict
 
@@ -154,3 +155,4 @@ app.include_router(imports_router, responses={409: {"model": Error}, 413: {"mode
 app.include_router(analytics_router)
 app.include_router(clinical_tools_router)
 app.include_router(messaging_router, responses={409: {"model": Error}})
+app.include_router(invitations_router, responses={409: {"model": Error}})

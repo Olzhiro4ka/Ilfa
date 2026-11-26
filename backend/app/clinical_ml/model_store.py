@@ -52,18 +52,39 @@ def activate(active, candidate):
     return artifact
 
 
+def synthetic_catboost():
+    from catboost import CatBoostClassifier
+
+    from .selection import NON_MONETARY, SEED, dataset, subset
+    from .visits import END, generate
+
+    examples = dataset(generate(4107), date(2023, 1, 1), END)
+    features, labels = zip(*examples.values(), strict=True)
+    model = CatBoostClassifier(
+        depth=4, learning_rate=0.05, l2_leaf_reg=7, iterations=60,
+        random_seed=SEED, thread_count=2, verbose=False, allow_writing_files=False,
+    )
+    model.fit(subset(features, NON_MONETARY), list(labels))
+    return {"model": model, "feature_schema": 2, "columns": NON_MONETARY}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("verify", "activate", "rollback", "synthetic"))
     parser.add_argument("path", type=Path)
     parser.add_argument("candidate", type=Path, nargs="?")
+    parser.add_argument("--algorithm", choices=("logistic", "catboost"), default="logistic",
+                        help="Algorithm for the synthetic model")
     args = parser.parse_args()
     if args.action == "synthetic":
         from .visits import generate, train
 
-        artifact = train(generate(4107))
-        artifact["metadata"] = {"version": "synthetic-logistic-1", "algorithm": "logistic",
-                                "trained_at": datetime.now(UTC).isoformat()}
+        artifact = synthetic_catboost() if args.algorithm == "catboost" else train(generate(4107))
+        artifact["metadata"] = {
+            "version": f"synthetic-{args.algorithm}-1",
+            "algorithm": args.algorithm,
+            "trained_at": datetime.now(UTC).isoformat(),
+        }
         publish(args.path, artifact)
     elif args.action == "verify":
         artifact = verify(args.path)

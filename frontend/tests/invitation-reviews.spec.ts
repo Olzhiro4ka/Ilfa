@@ -80,7 +80,7 @@ test('состояния очереди, устаревший текст и жу
     if (path.endsWith('/campaigns')) return route.fulfill({ json: [] })
     return route.fulfill({ status: 404, json: {} })
   })
-  await page.goto('/#overview')
+  await page.goto('/#overview?invitations=a05')
   await expect(queue(page).getByRole('alert')).toBeVisible()
   loadFailed = false
   await queue(page).getByRole('button', { name: 'Обновить', exact: true }).click()
@@ -114,7 +114,7 @@ test('реальный API: смена согласия, 409, отправка, 
   test.skip(!stand || process.env.ILFA_INVITATION_LIVE !== '1', 'Нужна синтетическая очередь с хотя бы одним действующим согласием.')
   const origin = new URL(baseURL!).origin
   const headers = { Origin: origin }
-  await page.goto('/#overview')
+  await page.goto('/#overview?invitations=a05')
   await page.getByRole('button', { name: 'Войти', exact: true }).click()
   await expect(openFirst(page)).toBeVisible()
   const list = await page.request.get(queuePath)
@@ -190,7 +190,7 @@ test('реальный API: смена согласия, 409, отправка, 
   const viewerContext = await browser.newContext()
   try {
     const viewer = await viewerContext.newPage()
-    await viewer.goto(`${origin}/#overview`)
+    await viewer.goto(`${origin}/#overview?invitations=a05`)
     await viewer.getByLabel('Учётная запись').selectOption('local-viewer')
     await viewer.getByRole('button', { name: 'Войти', exact: true }).click()
     await expect(queue(viewer).getByText('Очередь и отправка доступны сотрудникам клиники.')).toBeVisible()

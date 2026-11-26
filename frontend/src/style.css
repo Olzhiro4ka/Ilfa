@@ -267,6 +267,19 @@ summary { cursor: pointer; color: var(--accent); font-weight: 650; }
   .campaign-review { grid-template-columns: minmax(0, 1fr); }
 }
 
+.invitation-toolbar { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .55rem 1rem; }
+.invitation-list { margin: .75rem 0; padding: 0; list-style: none; border-top: 1px solid var(--border); }
+.invitation-list li { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: .45rem 1rem; padding: .7rem 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.invitation-list p { margin: .2rem 0 0; color: var(--muted); }
+.invitation-detail { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--gap); margin: .65rem 0 1.3rem; overflow-wrap: anywhere; }
+.invitation-detail dd { font-weight: 600; }
+.invitation-detail details > :not(summary), .invitation-prediction > :not(summary) { margin-top: .6rem; }
+.invitation-approve { margin-top: 1rem; }
+#invitation-title { margin-top: .65rem; }
+@media (max-width: 600px) {
+  .invitation-detail { grid-template-columns: minmax(0, 1fr); }
+}
+
 .demo { color: var(--muted); font-size: .83rem; }
 .login-form h1 { font-size: 1.65rem; }
 

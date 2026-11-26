@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Overview, Patients } from './Analytics'
 import { Imports } from './Imports'
+import { InvitationDetail, InvitationQueue } from './Invitations'
 import { InvitationReviews } from './InvitationReviews'
 import { Campaigns, Messages } from './Messaging'
 import { Icon } from './Icons'
@@ -86,6 +87,9 @@ function Workspace({ session, changed, theme }: { session: Schema<'StaffSession'
   const campaign = params.get('campaign') ?? ''
   const patient = params.get('patient') ?? ''
   const message = params.get('message') ?? ''
+  const invitationId = params.get('invitation') ?? ''
+  const invitationArchive = params.has('invitation_history')
+  const campaignInvitations = params.get('invitations') === 'a05'
   const [error, setError] = useState<unknown>()
   const [busy, setBusy] = useState(false)
   const heading = useRef<HTMLHeadingElement>(null)
@@ -96,7 +100,11 @@ function Workspace({ session, changed, theme }: { session: Schema<'StaffSession'
       setSection(next)
       const nextParams = routeParams()
       setParams(nextParams)
-      if (next !== section && !(canEdit && next === 'messages' && nextParams.has('message'))) {
+      const hasDetail = canEdit && (
+        (next === 'overview' && nextParams.has('invitation')) ||
+        (next === 'messages' && nextParams.has('message'))
+      )
+      if (!hasDetail && (next !== section || next === 'overview')) {
         requestAnimationFrame(() => heading.current?.focus())
       }
     }
@@ -138,10 +146,23 @@ function Workspace({ session, changed, theme }: { session: Schema<'StaffSession'
       <header className="page-heading"><h1 ref={heading} tabIndex={-1}>{sections[section]}</h1>
         <div className="page-tools">{session.local_demo && <span className="demo">Демо-режим</span>}{theme}</div>
       </header>
-      {section === 'overview' && <>
-        <InvitationReviews canEdit={canEdit}/>
-        <Overview employeeId={session.employee_id} canEdit={canEdit}/>
-      </>}
+      {section === 'overview' && (campaignInvitations
+        ? <>
+          <p><a href="#overview">К обзору</a></p>
+          <InvitationReviews canEdit={canEdit}/>
+        </>
+        : invitationId
+        ? canEdit
+          ? <InvitationDetail key={invitationId} id={invitationId} archive={invitationArchive}/>
+          : <Panel title="Доступ к приглашениям">
+            <p>Проверка приглашений доступна сотрудникам с правом отправки.</p>
+            <a href="#overview">К обзору</a>
+          </Panel>
+        : <>
+          {canEdit && <InvitationQueue key={String(invitationArchive)} archive={invitationArchive}/>}
+          {canEdit && <p><a href="#overview?invitations=a05">Индивидуальные приглашения A05</a></p>}
+          <Overview employeeId={session.employee_id} canEdit={canEdit}/>
+        </>)}
       {section === 'imports' && <Imports canEdit={canEdit}/>}
       {section === 'patients' && (canEdit ? <Patients key={patient} initialPatient={patient} canEdit/> : <Panel title="Доступ к карточкам">
         <p>Карточки и поиск по пациентам доступны сотрудникам. На обзоре доступны сводные данные о сегментах.</p>

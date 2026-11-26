@@ -1,7 +1,7 @@
 import asyncio
 import json
 import os
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -22,6 +22,7 @@ from app.ingestion.service import ImportService, Upload
 from app.ingestion.storage import S3Storage
 from app.ingestion.worker import ImportWorker
 from app.ingestion.xls import InvalidCard, parse_card
+from app.invitations.service import refresh_patient, review_date
 from app.jobs import JobStore, JobType, OutboxPublisher, Worker
 from app.main import app
 
@@ -307,7 +308,12 @@ def test_rollback_recovery_and_orphan_cleanup(integration):
     asyncio.run(verify())
 
 
-def corrected_card(line=("Демо консультация", "Демо врач", 1, 1200, 850)):
+def corrected_card(
+    line=("Демо консультация", "Демо врач", 1, 1200, 850),
+    *,
+    number=900001,
+    visit_date="10.02.2025",
+):
     import io
 
     import xlwt
@@ -315,8 +321,8 @@ def corrected_card(line=("Демо консультация", "Демо врач
     book = xlwt.Workbook()
     sheet = book.add_sheet("Карточка")
     fields = (
-        ("№", 900001),
-        ("Дата визита", "10.02.2025"),
+        ("№", number),
+        ("Дата визита", visit_date),
         ("Фамилия", "Тестовый"),
         ("Имя", "Пациент"),
         ("Товары и услуги", ""),
@@ -437,3 +443,77 @@ def test_correction_preserves_provenance(integration, confirmed):
                 await redis.delete(stream)
 
     asyncio.run(verify())
+
+
+def test_import_refreshes_invitation_for_no_service_visit_and_corrected_history(integration):
+    service, redis_url, stream = integration
+    importer = ImportWorker(service, confirmed_visit_key=True)
+
+    async def scenario():
+        async with service.engine.connect() as connection:
+            today = await review_date(connection)
+
+        async def analytics(connection, job):
+            return {"ok": True}
+
+        async with Redis.from_url(redis_url) as redis:
+            publisher = OutboxPublisher(service.engine, redis, stream=stream)
+            worker = Worker(
+                JobStore(service.engine), redis,
+                {JobType.IMPORT_FILE: importer.handle, JobType.ANALYTICS_REFRESH: analytics},
+                consumer="test", stream=stream,
+            )
+
+            async def upload(number, days, *, hygiene=False):
+                line = ("Профессиональная гигиена полости рта", "Демо врач", 1, 1200, 1200)
+                content = corrected_card(
+                    line if hygiene else (), number=number,
+                    visit_date=(today - timedelta(days=days)).strftime("%d.%m.%Y"),
+                )
+                batch = await service.create("cli")
+                await service.upload(batch, [Upload(f"{number}.xls", content)])
+                await service.finalize(batch)
+                count = await publisher.publish()
+                assert count > 0
+                assert await worker.poll() == count
+                assert (await service.report(batch))["counts"]["imported"] == 1
+
+            async def pending():
+                async with service.engine.connect() as connection:
+                    return (await connection.execute(text("""
+                        SELECT id, revision, draft FROM invitation_reviews WHERE status = 'pending'
+                    """))).mappings().one_or_none()
+
+            try:
+                await upload(900001, 240, hygiene=True)
+                async with service.engine.begin() as connection:
+                    patient = await connection.scalar(text("SELECT id FROM patients"))
+                    await connection.execute(text("""
+                        INSERT INTO messaging_consents (patient_id, granted, updated_by)
+                        VALUES (:patient, true, 'integration')
+                    """), {"patient": patient})
+                    await refresh_patient(connection, patient)
+                initial = await pending()
+                assert initial["draft"]["reason"]["rule_id"] == "hygiene"
+
+                await upload(900002, 200)
+                late_history = await pending()
+                assert late_history["id"] == initial["id"]
+                assert late_history["revision"] == initial["revision"] + 1
+                assert late_history["draft"]["reason"] == initial["draft"]["reason"]
+                assert late_history["draft"]["alternatives"][0]["fact_date"] == str(
+                    today - timedelta(days=200),
+                )
+
+                await upload(900003, 100, hygiene=True)
+                assert await pending() is None
+                await upload(900003, 100)
+                after_correction = await pending()
+                assert after_correction["draft"]["reason"] == initial["draft"]["reason"]
+                assert after_correction["draft"]["alternatives"] == []
+                async with service.engine.connect() as connection:
+                    assert await connection.scalar(text("SELECT count(*) FROM messages")) == 0
+            finally:
+                await redis.delete(stream)
+
+    asyncio.run(scenario())

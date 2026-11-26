@@ -149,13 +149,13 @@ export function Overview({ employeeId, canEdit }: { employeeId?: string | null; 
   </>
 }
 
-function ClinicalTools({ id }: { id: string }) {
+export function ClinicalTools({ id, showDraft = true }: { id: string; showDraft?: boolean }) {
   const [result, setResult] = useState<Schema<'PatientTools'>>()
   const [error, setError] = useState<unknown>()
   const [busy, setBusy] = useState(false)
 
   return <section>
-    <h3>Прогноз и черновик приглашения</h3>
+    {showDraft && <h3>Прогноз и черновик приглашения</h3>}
     <button disabled={busy} onClick={async () => {
       setBusy(true)
       setResult(undefined)
@@ -172,12 +172,12 @@ function ClinicalTools({ id }: { id: string }) {
         <p>Вероятность возврата за 90 дней · {number.format(result.prediction.probability * 100)}%</p>
         <p className="muted">Срез от {date(result.prediction.as_of_date)} · Модель {result.prediction.algorithm} · {result.prediction.version} · Обучена {time(result.prediction.trained_at)}</p>
       </> : <p>Модель прогноза пока недоступна.</p>}
-      {result.draft ? <div className="message-preview">
+      {showDraft && (result.draft ? <div className="message-preview">
         <strong>Черновик приглашения</strong>
         <p className="message-text">{result.draft.text}</p>
         <p>{result.draft.reason}</p>
         <small className="muted">{result.draft.blocks.join(" · ")}</small>
-      </div> : <p>{result.draft_reason}</p>}
+      </div> : <p>{result.draft_reason}</p>)}
     </div>}
   </section>
 }
