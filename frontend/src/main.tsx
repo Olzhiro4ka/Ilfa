@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Overview, Patients } from './Analytics'
 import { Imports } from './Imports'
+import { InvitationDetail, InvitationQueue } from './Invitations'
 import { Campaigns, Messages } from './Messaging'
 import { Icon } from './Icons'
 import { demoEmployees, employeeName } from './staff'
@@ -20,7 +21,9 @@ const sections = {
 type Section = keyof typeof sections
 const navigation = Object.keys(sections) as Section[]
 const currentSection = (): Section => navigation.find(item => '#' + item === location.hash.split('?')[0]) ?? 'overview'
-const campaignParam = () => new URLSearchParams(location.hash.split('?')[1]).get('campaign') ?? ''
+const hashParams = () => new URLSearchParams(location.hash.split('?')[1])
+const campaignParam = () => hashParams().get('campaign') ?? ''
+const invitationLocation = () => ({ id: hashParams().get('invitation') ?? '', archive: hashParams().get('invitation_history') === '1' })
 const loadSession = (signal: AbortSignal) => api('/api/v1/session', 'get', { signal })
 function Brand() {
   return <div className="brand">
@@ -82,6 +85,7 @@ function Help({ session }: { session: Schema<'StaffSession'> }) {
 function Workspace({ session, changed, theme }: { session: Schema<'StaffSession'>; changed: () => void; theme: React.ReactNode }) {
   const [section, setSection] = useState(currentSection)
   const [campaign, setCampaign] = useState(campaignParam)
+  const [invitation, setInvitation] = useState(invitationLocation)
   const [error, setError] = useState<unknown>()
   const [busy, setBusy] = useState(false)
   const heading = useRef<HTMLHeadingElement>(null)
@@ -89,13 +93,18 @@ function Workspace({ session, changed, theme }: { session: Schema<'StaffSession'
   useEffect(() => {
     function navigate() {
       const next = currentSection()
+      const nextInvitation = invitationLocation()
       setSection(next)
       setCampaign(campaignParam())
-      if (next !== section) requestAnimationFrame(() => heading.current?.focus())
+      setInvitation(nextInvitation)
+      const review = next === 'overview' && canEdit && !!nextInvitation.id
+      if (!review && (next !== section || next === 'overview')) {
+        requestAnimationFrame(() => heading.current?.focus())
+      }
     }
     window.addEventListener('hashchange', navigate)
     return () => window.removeEventListener('hashchange', navigate)
-  }, [section])
+  }, [canEdit, section])
   useEffect(() => { document.title = `${sections[section][0]} · Ильфа` }, [section])
 
   function selectCampaign(id: string) {
@@ -131,7 +140,17 @@ function Workspace({ session, changed, theme }: { session: Schema<'StaffSession'
       <header className="page-heading"><div><h1 ref={heading} tabIndex={-1}>{sections[section][0]}</h1><p>{sections[section][1]}</p></div>
         <div className="page-tools">{theme}{section !== 'campaigns' && <span className="demo">Демо-режим</span>}</div>
       </header>
-      {section === 'overview' && <Overview employeeId={session.employee_id}/>}
+      {section === 'overview' && (invitation.id
+        ? canEdit
+          ? <InvitationDetail key={invitation.id} id={invitation.id} archive={invitation.archive}/>
+          : <Panel title="Доступ к приглашениям">
+            <p>Проверка приглашений доступна сотрудникам с правом отправки.</p>
+            <a href="#overview">К обзору</a>
+          </Panel>
+        : <>
+          {canEdit && <InvitationQueue key={String(invitation.archive)} archive={invitation.archive}/>}
+          <Overview employeeId={session.employee_id}/>
+        </>)}
       {section === 'imports' && <Imports canEdit={canEdit}/>}
       {section === 'patients' && (canEdit ? <Patients canEdit/> : <Panel title="Доступ к карточкам">
         <p>Карточки и поиск по пациентам доступны сотрудникам. На обзоре доступны сводные данные о сегментах.</p>
