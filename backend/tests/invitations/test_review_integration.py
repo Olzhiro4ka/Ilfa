@@ -1,0 +1,231 @@
+import asyncio
+import os
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
+from uuid import uuid4
+
+import pytest
+from alembic.config import Config
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from alembic.script import ScriptDirectory
+from fastapi.testclient import TestClient
+from redis.asyncio import Redis
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
+
+from app.invitations.service import refresh_calendar, refresh_patient, review_date
+from app.jobs import JobStore, OutboxPublisher, Worker
+from app.main import app
+from app.messaging.api import database
+from app.messaging.service import messaging_handlers
+
+PATH = "/api/v1/invitations"
+
+
+@pytest.fixture
+def stand(monkeypatch):
+    url = os.getenv("JOBS_TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("Set JOBS_TEST_DATABASE_URL for invitation integration")
+    schema = f"invitation_test_{uuid4().hex}"
+    db = create_async_engine(
+        url, poolclass=NullPool, connect_args={"server_settings": {"search_path": schema}},
+    )
+
+    def upgrade(connection):
+        scripts = ScriptDirectory.from_config(Config("alembic.ini")).walk_revisions()
+        with Operations.context(MigrationContext.configure(connection)):
+            for script in reversed(list(scripts)):
+                script.module.upgrade()
+
+    async def prepare():
+        async with db.begin() as connection:
+            await connection.execute(text(f"CREATE SCHEMA {schema}"))
+            await connection.run_sync(upgrade)
+
+    async def cleanup():
+        async with db.begin() as connection:
+            await connection.execute(text(f"DROP SCHEMA {schema} CASCADE"))
+        await db.dispose()
+
+    async def connect():
+        async with db.begin() as connection:
+            yield connection
+
+    monkeypatch.setenv("ILFA_PROXY_TOKEN", "x" * 32)
+    monkeypatch.setenv("ILFA_LOCAL_SESSIONS", "1")
+    monkeypatch.setenv("ILFA_PUBLIC_ORIGIN", "http://testserver")
+    monkeypatch.setitem(app.dependency_overrides, database, connect)
+    asyncio.run(prepare())
+    try:
+        yield db
+    finally:
+        asyncio.run(cleanup())
+
+
+def login(client, employee):
+    client.headers.update({"Authorization": "Bearer " + "x" * 32, "Origin": "http://testserver"})
+    response = client.post("/api/v1/session/demo-login", json={"employee_id": employee})
+    assert response.status_code == 200, response.text
+
+
+async def add_visit(connection, patient, days):
+    visit = uuid4()
+    await connection.execute(text("""
+        INSERT INTO visits (id, patient_id, source_system, visit_number_candidate, visit_date, revenue)
+        VALUES (:visit, :patient, 'demo', :number, :date, 0)
+    """), {
+        "visit": visit, "patient": patient, "number": str(visit),
+        "date": await review_date(connection) - timedelta(days=days),
+    })
+    return visit
+
+
+async def add_patient(connection, days, *, consent=True):
+    patient = uuid4()
+    await connection.execute(text("""
+        INSERT INTO patients (id, source_system, matching_name, surname, given_name)
+        VALUES (:id, 'demo', :name, 'Учебный', 'Пациент')
+    """), {"id": patient, "name": str(patient)})
+    if consent:
+        await connection.execute(text("""
+            INSERT INTO messaging_consents (patient_id, granted, updated_by)
+            VALUES (:id, true, 'integration')
+        """), {"id": patient})
+    if days is not None:
+        await add_visit(connection, patient, days)
+    return patient
+
+
+def test_calendar_counts_only_known_eligible_visits(stand):
+    async def scenario():
+        async with stand.begin() as connection:
+            today = await review_date(connection)
+            at_boundary = await add_patient(connection, 180)
+            before_boundary = await add_patient(connection, 179)
+            await add_patient(connection, None)
+            await add_patient(connection, 200, consent=False)
+            assert await refresh_calendar(connection, today=today) == 3
+            assert await refresh_calendar(connection, today=today) == 0
+            assert (await connection.execute(text("""
+                SELECT patient_id FROM invitation_reviews WHERE status = 'pending'
+            """))).scalars().all() == [at_boundary]
+
+            await refresh_calendar(connection, today=today + timedelta(days=1))
+            assert set((await connection.execute(text("""
+                SELECT patient_id FROM invitation_reviews WHERE status = 'pending'
+            """))).scalars()) == {at_boundary, before_boundary}
+            assert await connection.scalar(text("SELECT count(*) FROM job_outbox")) == 0
+
+    asyncio.run(scenario())
+
+
+def test_review_conflict_replay_and_worker_revalidation(stand):
+    redis_url = os.getenv("JOBS_TEST_REDIS_URL")
+    if not redis_url:
+        pytest.skip("Set JOBS_TEST_REDIS_URL for invitation delivery integration")
+
+    async def prepare():
+        async with stand.begin() as connection:
+            patient = await add_patient(connection, 210)
+            await refresh_patient(connection, patient)
+            return patient
+
+    async def receive_late_history(patient):
+        async with stand.begin() as connection:
+            await add_visit(connection, patient, 190)
+            await refresh_patient(connection, patient)
+
+    async def consent_version(patient):
+        async with stand.connect() as connection:
+            value = await connection.scalar(text("""
+                SELECT updated_at FROM messaging_consents WHERE patient_id = :patient
+            """), {"patient": patient})
+            return value.isoformat()
+
+    async def message_count():
+        async with stand.connect() as connection:
+            return await connection.scalar(text("SELECT count(*) FROM messages"))
+
+    async def drain(expected):
+        stream = f"invitation-test:{uuid4()}"
+        async with Redis.from_url(redis_url) as redis:
+            try:
+                assert await OutboxPublisher(stand, redis, stream=stream).publish() == expected
+                worker = Worker(JobStore(stand), redis, messaging_handlers(), consumer="test", stream=stream)
+                assert await worker.poll() == expected
+                async with stand.connect() as connection:
+                    jobs = (await connection.execute(text("""
+                        SELECT id FROM jobs WHERE type = 'message.send' AND status = 'succeeded'
+                    """))).scalars().all()
+                    assert len(jobs) >= expected
+                for job in jobs:
+                    await redis.xadd(stream, {"job_id": str(job), "type": "message.send"})
+                assert await worker.poll() == len(jobs)
+            finally:
+                await redis.delete(stream)
+
+    def only_pending(client):
+        response = client.get(PATH, params={"limit": 1})
+        assert response.status_code == 200, response.text
+        assert response.json()["total"] == 1
+        assert "no-store" in response.headers["Cache-Control"]
+        empty_page = client.get(PATH, params={"limit": 1, "offset": 9}).json()
+        assert empty_page["total"] == 1 and empty_page["items"] == []
+        return response.json()["items"][0]
+
+    def action(client, draft):
+        return client.post(f"{PATH}/{draft['id']}/approve", json={"revision": draft["revision"]})
+
+    patient = asyncio.run(prepare())
+    with TestClient(app) as primary, TestClient(app) as colleague:
+        login(primary, "local-operator")
+        login(colleague, "local-viewer")
+        assert colleague.get(PATH).status_code == 403
+        login(colleague, "local-colleague")
+        old = only_pending(primary)
+        assert old["reason"]["rule_id"] == "last-visit" and old["booking_status"] == "unknown"
+        assert asyncio.run(message_count()) == 0
+        asyncio.run(receive_late_history(patient))
+        assert action(primary, old).status_code == 409
+        current = only_pending(primary)
+        assert current["id"] == old["id"] and current["revision"] > old["revision"]
+        assert current["reason"]["fact_date"] > old["reason"]["fact_date"]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = [pool.submit(action, client, current) for client in (primary, colleague)]
+            assert sorted(result.result().status_code for result in results) == [202, 409]
+        winner = primary if results[0].result().status_code == 202 else colleague
+        assert action(winner, current).status_code == 202
+        assert asyncio.run(message_count()) == 1
+        assert primary.get(f"{PATH}/{current['id']}").json()["status"] == "queued"
+        consent = asyncio.run(consent_version(patient))
+        response = primary.put(f"/api/v1/patients/{patient}/messaging-consent", json={
+            "granted": False, "expected_updated_at": consent,
+        })
+        assert response.status_code == 200, response.text
+        asyncio.run(drain(1))
+
+        stopped = primary.get(f"{PATH}/{current['id']}").json()
+        assert stopped["status"] == "stopped"
+        assert "отозвано" in stopped["stop_reason"]
+        assert stopped["text"] == current["text"]
+        assert [entry["status"] for entry in stopped["history"]][-2:] == ["queued", "stopped"]
+
+        asyncio.run(prepare())
+        to_send = only_pending(primary)
+        response = action(primary, to_send)
+        assert response.status_code == 202, response.text
+        asyncio.run(drain(1))
+        sent = primary.get(f"{PATH}/{to_send['id']}").json()
+        assert sent["text"] == to_send["text"]
+        assert sent["status"] in {"delivered", "failed", "unknown"}
+        assert any(entry["status"] == sent["status"] for entry in sent["history"])
+        assert primary.get(PATH, params={"status": "history"}).json()["total"] == 2
+
+    async def assert_once():
+        async with stand.connect() as connection:
+            assert await connection.scalar(text("SELECT count(*) FROM demo_submissions")) == 1
+
+    asyncio.run(assert_once())
