@@ -27,3 +27,5 @@ frontend/playwright-report/
 /frontend/dist/
 /graphify-out/
 .DS_Store
+/docs/development-plan.md
+/docs/ilfa-agent-development-plan.md
