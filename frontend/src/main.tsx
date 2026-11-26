@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { Overview, Patients } from './Analytics'
 import { Imports } from './Imports'
 import { InvitationDetail, InvitationQueue } from './Invitations'
+import { InvitationReviews } from './InvitationReviews'
 import { Campaigns, Messages } from './Messaging'
 import { Icon } from './Icons'
 import { demoEmployees, employeeName } from './staff'
@@ -11,24 +12,22 @@ import { Panel, Problem, Toast, useResource } from './ui'
 import './style.css'
 
 const sections = {
-  overview: ['Обзор', 'Состояние данных и последние рабочие события'],
-  imports: ['Данные и импорт', 'Загрузите XLS и проверьте, когда обновится аналитика'],
-  patients: ['Пациенты и сегменты', 'Найдите пациентов и изучите основания сегментации'],
-  campaigns: ['Рассылки', 'Подготовьте и проверьте сообщения пациентам'],
-  messages: ['История отправок', 'Отследите обработку и результаты демо-доставки'],
-  help: ['Настройки и помощь', 'Рабочий порядок и сведения о доступе'],
+  overview: 'Обзор',
+  imports: 'Данные и импорт',
+  patients: 'Пациенты и сегменты',
+  campaigns: 'Рассылки',
+  messages: 'История отправок',
+  help: 'Настройки и помощь',
 } as const
 type Section = keyof typeof sections
 const navigation = Object.keys(sections) as Section[]
 const currentSection = (): Section => navigation.find(item => '#' + item === location.hash.split('?')[0]) ?? 'overview'
-const hashParams = () => new URLSearchParams(location.hash.split('?')[1])
-const campaignParam = () => hashParams().get('campaign') ?? ''
-const invitationLocation = () => ({ id: hashParams().get('invitation') ?? '', archive: hashParams().get('invitation_history') === '1' })
+const routeParams = () => new URLSearchParams(location.hash.split('?')[1])
 const loadSession = (signal: AbortSignal) => api('/api/v1/session', 'get', { signal })
 function Brand() {
   return <div className="brand">
-    <span className="brand-full"><img src="/brand/ilfa.png" alt="ИЛЬФА"/></span>
-    <img className="brand-compact" src="/brand/favicon.png" alt="ИЛЬФА"/>
+    <span className="brand-full"><img src="/brand/ilfa.png" width="124" height="124" alt="ИЛЬФА"/></span>
+    <img className="brand-compact" src="/brand/favicon.png" width="34" height="34" alt="ИЛЬФА"/>
     <span>Кабинет клиники</span>
   </div>
 }
@@ -45,8 +44,8 @@ function ThemeToggle({ dark, toggle }: { dark: boolean; toggle: () => void }) {
 function Login({ changed, theme }: { changed: () => void; theme: React.ReactNode }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>()
-  return <main className="login"><div className="login-heading"><Brand/>{theme}</div><Panel title="Вход в кабинет">
-    <p>Выберите учётную запись для работы с общим демонстрационным набором.</p>
+  return <main className="login"><div className="login-heading"><Brand/>{theme}</div><section className="panel login-form"><h1>Вход в кабинет</h1>
+    <p>Выберите демонстрационную учётную запись.</p>
     <form onSubmit={async event => {
       event.preventDefault()
       const employee = String(new FormData(event.currentTarget).get('employee'))
@@ -57,13 +56,13 @@ function Login({ changed, theme }: { changed: () => void; theme: React.ReactNode
         changed()
       } catch (failure) { setError(failure) } finally { setBusy(false) }
     }}>
-      <label>Учётная запись <select name="employee">{demoEmployees.map(([id, name]) =>
+      <label>Учётная запись <select name="employee" autoComplete="off">{demoEmployees.map(([id, name]) =>
         <option key={id} value={id}>{name}</option>
       )}</select></label>
       <Problem error={error}/>
       <button className="primary" disabled={busy}>{busy ? 'Вход…' : 'Войти'}</button>
     </form>
-  </Panel></main>
+  </section></main>
 }
 
 function Help({ session }: { session: Schema<'StaffSession'> }) {
@@ -84,8 +83,13 @@ function Help({ session }: { session: Schema<'StaffSession'> }) {
 
 function Workspace({ session, changed, theme }: { session: Schema<'StaffSession'>; changed: () => void; theme: React.ReactNode }) {
   const [section, setSection] = useState(currentSection)
-  const [campaign, setCampaign] = useState(campaignParam)
-  const [invitation, setInvitation] = useState(invitationLocation)
+  const [params, setParams] = useState(routeParams)
+  const campaign = params.get('campaign') ?? ''
+  const patient = params.get('patient') ?? ''
+  const message = params.get('message') ?? ''
+  const invitationId = params.get('invitation') ?? ''
+  const invitationArchive = params.has('invitation_history')
+  const campaignInvitations = params.get('invitations') === 'a05'
   const [error, setError] = useState<unknown>()
   const [busy, setBusy] = useState(false)
   const heading = useRef<HTMLHeadingElement>(null)
@@ -93,19 +97,21 @@ function Workspace({ session, changed, theme }: { session: Schema<'StaffSession'
   useEffect(() => {
     function navigate() {
       const next = currentSection()
-      const nextInvitation = invitationLocation()
       setSection(next)
-      setCampaign(campaignParam())
-      setInvitation(nextInvitation)
-      const review = next === 'overview' && canEdit && !!nextInvitation.id
-      if (!review && (next !== section || next === 'overview')) {
+      const nextParams = routeParams()
+      setParams(nextParams)
+      const hasDetail = canEdit && (
+        (next === 'overview' && nextParams.has('invitation')) ||
+        (next === 'messages' && nextParams.has('message'))
+      )
+      if (!hasDetail && (next !== section || next === 'overview')) {
         requestAnimationFrame(() => heading.current?.focus())
       }
     }
     window.addEventListener('hashchange', navigate)
     return () => window.removeEventListener('hashchange', navigate)
-  }, [canEdit, section])
-  useEffect(() => { document.title = `${sections[section][0]} · Ильфа` }, [section])
+  }, [section, canEdit])
+  useEffect(() => { document.title = `${sections[section]} · Ильфа` }, [section])
 
   function selectCampaign(id: string) {
     if (id) location.hash = `messages?campaign=${encodeURIComponent(id)}`
@@ -119,7 +125,7 @@ function Workspace({ session, changed, theme }: { session: Schema<'StaffSession'
       <nav aria-label="Разделы кабинета" onClick={event => {
         if (!window.dispatchEvent(new Event('ilfa-signout', { cancelable: true }))) event.preventDefault()
       }}>{navigation.map(key => <a key={key} href={`#${key}`} aria-current={section === key ? 'page' : undefined}>
-        <Icon name={key}/><span>{sections[key][0]}</span>
+        <Icon name={key}/><span>{sections[key]}</span>
       </a>)}</nav>
       <div className="account">
         <span>{employeeName(session.employee_id)}</span>
@@ -137,27 +143,33 @@ function Workspace({ session, changed, theme }: { session: Schema<'StaffSession'
       </div>
     </aside>
     <main id="content">
-      <header className="page-heading"><div><h1 ref={heading} tabIndex={-1}>{sections[section][0]}</h1><p>{sections[section][1]}</p></div>
-        <div className="page-tools">{theme}{section !== 'campaigns' && <span className="demo">Демо-режим</span>}</div>
+      <header className="page-heading"><h1 ref={heading} tabIndex={-1}>{sections[section]}</h1>
+        <div className="page-tools">{session.local_demo && <span className="demo">Демо-режим</span>}{theme}</div>
       </header>
-      {section === 'overview' && (invitation.id
+      {section === 'overview' && (campaignInvitations
+        ? <>
+          <p><a href="#overview">К обзору</a></p>
+          <InvitationReviews canEdit={canEdit}/>
+        </>
+        : invitationId
         ? canEdit
-          ? <InvitationDetail key={invitation.id} id={invitation.id} archive={invitation.archive}/>
+          ? <InvitationDetail key={invitationId} id={invitationId} archive={invitationArchive}/>
           : <Panel title="Доступ к приглашениям">
             <p>Проверка приглашений доступна сотрудникам с правом отправки.</p>
             <a href="#overview">К обзору</a>
           </Panel>
         : <>
-          {canEdit && <InvitationQueue key={String(invitation.archive)} archive={invitation.archive}/>}
-          <Overview employeeId={session.employee_id}/>
+          {canEdit && <InvitationQueue key={String(invitationArchive)} archive={invitationArchive}/>}
+          {canEdit && <p><a href="#overview?invitations=a05">Индивидуальные приглашения A05</a></p>}
+          <Overview employeeId={session.employee_id} canEdit={canEdit}/>
         </>)}
       {section === 'imports' && <Imports canEdit={canEdit}/>}
-      {section === 'patients' && (canEdit ? <Patients canEdit/> : <Panel title="Доступ к карточкам">
+      {section === 'patients' && (canEdit ? <Patients key={patient} initialPatient={patient} canEdit/> : <Panel title="Доступ к карточкам">
         <p>Карточки и поиск по пациентам доступны сотрудникам. На обзоре доступны сводные данные о сегментах.</p>
         <a href="#overview">Перейти к обзору</a>
       </Panel>)}
       {section === 'campaigns' && <Campaigns canEdit={canEdit} showMessages={selectCampaign}/>}
-      {section === 'messages' && <Messages id={campaign} select={selectCampaign} canEdit={canEdit}/>}
+      {section === 'messages' && <Messages id={campaign} messageId={message} select={selectCampaign} canEdit={canEdit}/>}
       {section === 'help' && <Help session={session}/>}
       <Toast/>
     </main>
@@ -167,15 +179,17 @@ function Workspace({ session, changed, theme }: { session: Schema<'StaffSession'
 function App() {
   const [generation, setGeneration] = useState(0)
   const [dark, setDark] = useState(() => {
-    const saved = localStorage.getItem('ilfa-theme')
+    let saved: string | null = null
+    try { saved = localStorage.getItem('ilfa-theme') } catch { /* Browser preference is optional. */ }
     return saved === 'dark' || (saved !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)
   })
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+    document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark ? '#161d1a' : '#f6f7f3')
   }, [dark])
 
   function toggleTheme() {
-    localStorage.setItem('ilfa-theme', dark ? 'light' : 'dark')
+    try { localStorage.setItem('ilfa-theme', dark ? 'light' : 'dark') } catch { /* Browser preference is optional. */ }
     setDark(!dark)
   }
 

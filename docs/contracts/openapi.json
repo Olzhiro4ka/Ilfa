@@ -969,6 +969,37 @@
         "title": "InvitationBlock",
         "type": "object"
       },
+      "InvitationDraft": {
+        "properties": {
+          "blocks": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Blocks",
+            "type": "array"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "template_version": {
+            "title": "Template Version",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "blocks",
+          "reason",
+          "template_version"
+        ],
+        "title": "InvitationDraft",
+        "type": "object"
+      },
       "InvitationHistoryEntry": {
         "properties": {
           "occurred_at": {
@@ -1059,6 +1090,44 @@
         "title": "InvitationPatient",
         "type": "object"
       },
+      "InvitationQueued": {
+        "properties": {
+          "campaign_id": {
+            "format": "uuid",
+            "title": "Campaign Id",
+            "type": "string"
+          },
+          "is_demo": {
+            "const": true,
+            "title": "Is Demo",
+            "type": "boolean"
+          },
+          "message_id": {
+            "format": "uuid",
+            "title": "Message Id",
+            "type": "string"
+          },
+          "provider": {
+            "const": "demo",
+            "title": "Provider",
+            "type": "string"
+          },
+          "status": {
+            "const": "queued",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "campaign_id",
+          "message_id",
+          "status",
+          "provider",
+          "is_demo"
+        ],
+        "title": "InvitationQueued",
+        "type": "object"
+      },
       "InvitationReason": {
         "properties": {
           "due_date": {
@@ -1097,6 +1166,99 @@
           "due_date"
         ],
         "title": "InvitationReason",
+        "type": "object"
+      },
+      "InvitationReview": {
+        "properties": {
+          "as_of_date": {
+            "format": "date",
+            "title": "As Of Date",
+            "type": "string"
+          },
+          "blocked_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "consent_required",
+                  "draft_missing"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked Reason"
+          },
+          "consent_granted": {
+            "title": "Consent Granted",
+            "type": "boolean"
+          },
+          "draft": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InvitationDraft"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "eligible_on": {
+            "format": "date",
+            "title": "Eligible On",
+            "type": "string"
+          },
+          "last_visit_date": {
+            "format": "date",
+            "title": "Last Visit Date",
+            "type": "string"
+          },
+          "patient_id": {
+            "format": "uuid",
+            "title": "Patient Id",
+            "type": "string"
+          },
+          "patient_name": {
+            "title": "Patient Name",
+            "type": "string"
+          },
+          "reason_code": {
+            "const": "LAPSED_AFTER_FIRST_VISIT",
+            "title": "Reason Code",
+            "type": "string"
+          },
+          "review_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Token"
+          },
+          "snapshot_version": {
+            "format": "uuid",
+            "title": "Snapshot Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "patient_id",
+          "patient_name",
+          "last_visit_date",
+          "eligible_on",
+          "as_of_date",
+          "snapshot_version",
+          "reason_code",
+          "consent_granted",
+          "draft",
+          "blocked_reason",
+          "review_token"
+        ],
+        "title": "InvitationReview",
         "type": "object"
       },
       "Membership": {
@@ -1346,6 +1508,40 @@
           "offset"
         ],
         "title": "Page[FileProgress]",
+        "type": "object"
+      },
+      "Page_InvitationReview_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/InvitationReview"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "exclusiveMinimum": 0.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "minimum": 0.0,
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "Page[InvitationReview]",
         "type": "object"
       },
       "Page_Progress_": {
@@ -4447,6 +4643,235 @@
         "summary": "Report",
         "tags": [
           "imports"
+        ]
+      }
+    },
+    "/api/v1/invitation-reviews": {
+      "get": {
+        "operationId": "invitation_reviews_api_v1_invitation_reviews_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 25,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_InvitationReview_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Invitation Reviews",
+        "tags": [
+          "messaging"
+        ]
+      }
+    },
+    "/api/v1/invitation-reviews/{patient_id}/approve-and-send": {
+      "post": {
+        "operationId": "approve_invitation_api_v1_invitation_reviews__patient_id__approve_and_send_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "patient_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Patient Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitationQueued"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Approve Invitation",
+        "tags": [
+          "messaging"
         ]
       }
     },

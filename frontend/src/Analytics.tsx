@@ -93,7 +93,7 @@ function Activity() {
   </div>
 }
 
-export function Overview({ employeeId }: { employeeId?: string | null }) {
+export function Overview({ employeeId, canEdit }: { employeeId?: string | null; canEdit: boolean }) {
   const overview = useResource(loadOverview, poll)
   const segments = useResource(loadSegments, poll)
   const preferenceKey = employeeId ? `ilfa.chart-period.${employeeId}` : undefined
@@ -109,15 +109,15 @@ export function Overview({ employeeId }: { employeeId?: string | null }) {
         ? data.visits_monthly.map(item => ({ ...item, day: item.month, period: item.month.slice(0, 7) }))
         : data.visits_daily.map(item => ({ ...item, day: item.visit_date, period: date(item.visit_date) }))
       return <>
-        <section className="panel hero"><span className="status">Опубликованный срез</span>
-          <h2>Данные на {date(data.snapshot.as_of_date)}</h2>
-          <p>Итоги охватывают все нормализованные визиты в опубликованном срезе. Выручка складывается из сумм в XLS.</p>
-          <div className="actions"><a className="button primary" href="#patients">Проверить пациентов</a><a href="#imports">История импортов</a></div>
+        <section className="clinic-summary" aria-labelledby="clinic-metrics">
+          <div className="section-heading"><div>
+            <h2 id="clinic-metrics">Показатели клиники</h2>
+            <p className="muted">Данные на {date(data.snapshot.as_of_date)}</p>
+          </div><div className="actions">{canEdit && <a href="#patients">Пациенты и сегменты</a>}<a href="#imports">История импортов</a></div></div>
+          <dl className="metrics">{[
+            ['Визиты', number.format(data.visit_count)], ['Известные начисления', money(data.revenue)], ['Уникальные пациенты', number.format(data.patient_count)],
+          ].map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
         </section>
-        <div className="metrics">{[
-          ['Визиты', number.format(data.visit_count)], ['Известные начисления', money(data.revenue)], ['Уникальные пациенты', number.format(data.patient_count)],
-        ].map(([name, value]) => <div key={name}><span>{name}</span><strong>{value}</strong></div>)}</div>
-        <Activity/>
         <div className="actions"><label>Период графиков <select value={monthly ? 'monthly' : 'daily'} onChange={event => {
           const period = event.target.value
           setMonthly(period === 'monthly')
@@ -140,10 +140,12 @@ export function Overview({ employeeId }: { employeeId?: string | null }) {
     }}</Content>
     <Panel title="Размеры сегментов"><Content value={segments}>{data => <>
       {data.snapshot && <p>Срез сегментов от {date(data.snapshot.as_of_date)}</p>}
-      <Table headings={['Сегмент', 'Пациенты']} rows={data.items.map(item => ({
-        key: item.segment_id, cells: [segmentNames[item.segment_id], number.format(item.patient_count)],
+      <p className="muted">Один пациент может входить в несколько групп. Сумма по группам может превышать число уникальных пациентов.</p>
+      <Table headings={['Сегмент', 'Условия', 'Пациенты']} rows={data.items.map(item => ({
+        key: item.segment_id, cells: [segmentNames[item.segment_id], segmentConditions[item.segment_id], number.format(item.patient_count)],
       }))}/>
     </>}</Content></Panel>
+    <Activity/>
   </>
 }
 
@@ -221,20 +223,28 @@ const reasons: Record<string, string> = {
   FIRST_VISIT_WITHIN_30_DAYS: 'Первый визит за последние 30 дней',
   REPEAT_AND_REVENUE_AT_LEAST_20000: 'Два визита или больше и выручка от 20 000 ₽',
   EXACTLY_ONE_VISIT: 'В срезе учтён ровно один визит',
-  NO_VISIT_FOR_180_DAYS: 'С последнего визита прошло много времени',
+  NO_VISIT_FOR_180_DAYS: 'С последнего визита прошло не менее 180 дней',
 }
 
-export function Patients({ canEdit }: { canEdit: boolean }) {
+const segmentConditions: Record<Schema<'SegmentId'>, string> = {
+  new: reasons.FIRST_VISIT_WITHIN_30_DAYS,
+  repeat_high_revenue: reasons.REPEAT_AND_REVENUE_AT_LEAST_20000,
+  one_time: reasons.EXACTLY_ONE_VISIT,
+  long_absent: reasons.NO_VISIT_FOR_180_DAYS,
+}
+
+export function Patients({ canEdit, initialPatient }: { canEdit: boolean; initialPatient: string }) {
   const [query, setQuery] = useState('')
   const [search, setSearch] = useState('')
   const [segment, setSegment] = useState<Schema<'SegmentId'> | ''>('')
   const [offset, setOffset] = useState(0)
-  const [patient, setPatient] = useState('')
+  const [patient, setPatient] = useState(initialPatient)
   const load = useCallback((signal: AbortSignal) => api('/api/v1/patients', 'get', {
     query: { segment_id: segment || undefined, offset, limit: pageSize, search: search || undefined }, signal,
   }), [segment, offset, search])
   const value = useResource(load, poll)
   return <>
+    {initialPatient && patient && <PatientHistory key={patient} id={patient} canEdit={canEdit}/>}
     <Panel title="Список пациентов">
       <form className="actions" onSubmit={event => {
         event.preventDefault()
@@ -242,7 +252,7 @@ export function Patients({ canEdit }: { canEdit: boolean }) {
         setOffset(0)
         setPatient('')
       }}>
-        <label>Имя или фамилия <input type="search" maxLength={120} value={query} onChange={event => setQuery(event.target.value)}/></label>
+        <label>Имя или фамилия <input type="search" name="patient" autoComplete="off" maxLength={120} value={query} onChange={event => setQuery(event.target.value)}/></label>
         <button>Найти</button>
         {(search || segment) && <button type="button" onClick={() => {
           setQuery(''); setSearch(''); setSegment(''); setOffset(0); setPatient('')
@@ -257,7 +267,7 @@ export function Patients({ canEdit }: { canEdit: boolean }) {
         {data.snapshot
           ? <p>Найдено {number.format(data.total)} · Срез от {date(data.snapshot.as_of_date)}</p>
           : <p>Дождитесь публикации среза после <a href="#imports">импорта</a>.</p>}
-        {segment && <p className="notice">{segmentNames[segment]} · {Object.values(reasons)[Object.keys(segmentNames).indexOf(segment)]}</p>}
+        {segment && <p className="notice">{segmentNames[segment]} · {segmentConditions[segment]}</p>}
         <Table headings={['Пациент', 'Последний визит', 'Визиты', 'Сегменты']} rows={data.items.map(item => ({
           key: item.patient_id,
           cells: [<button className="link" aria-expanded={patient === item.patient_id} onClick={() => setPatient(patient === item.patient_id ? '' : item.patient_id)}>
@@ -267,6 +277,6 @@ export function Patients({ canEdit }: { canEdit: boolean }) {
         <Pages offset={offset} total={data.total} change={next => { setOffset(next); setPatient('') }}/>
       </>}</Content>
     </Panel>
-    {patient && <PatientHistory key={patient} id={patient} canEdit={canEdit}/>}
+    {!initialPatient && patient && <PatientHistory key={patient} id={patient} canEdit={canEdit}/>}
   </>
 }

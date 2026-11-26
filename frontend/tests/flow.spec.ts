@@ -28,6 +28,7 @@ async function installFixtureApi(page: Page) {
       return route.fulfill({ status, json })
     }
     if (path === 'session') return reply({ role: 'operator', employee_id: 'local-operator', local_demo: true })
+    if (path === 'invitation-reviews') return reply({ items: [], total: 0, limit: 25, offset: 0 })
     const done = finalized && statusReads > 1
     const progress: Schema<'Progress'> = {
       import_id: batchId, origin: 'api', created_at: moment, total: uploads,
@@ -250,6 +251,9 @@ test('обзор сохраняет доступные данные при ча�
   await page.route('**/api/v1/invitations?*', route => route.fulfill({
     json: { items: [], total: 0, limit: 10, offset: 0 },
   }))
+  await page.route('**/api/v1/imports?*', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/v1/campaigns?*', route => route.fulfill({ json: [] }))
+  await page.route('**/api/v1/invitation-reviews?*', route => route.fulfill({ json: { items: [], total: 0, limit: 25, offset: 0 } }))
   await page.route('**/api/v1/segments?*', route => route.fulfill({
     json: { error: { code: 'forbidden' } }, status: 403, headers: { 'x-request-id': 'demo-request' },
   }))
@@ -352,14 +356,18 @@ test('рабочие экраны в четырёх размерах и недо
     [`messages?campaign=${campaign}`, 'История отправок', 'Доля возврата, %'],
     ['help', 'Настройки и помощь', 'Первый рабочий цикл'],
   ] as const
-  for (const width of [1440, 1280, 768, 390]) {
-    await page.setViewportSize({ width, height: 900 })
-    for (const [hash, heading, landmark] of screens) {
-      await page.goto(`/#${hash}`)
-      await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible()
-      await expect(page.getByText(landmark, { exact: true }).first()).toBeVisible()
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
-      if (gallery) await page.screenshot({ path: `${gallery}/${hash.split('?')[0]}-${width}.png` })
+  for (const theme of ['light', 'dark']) {
+    const toggle = page.getByRole('button', { name: 'Тёмная тема' })
+    if (await toggle.getAttribute('aria-pressed') !== String(theme === 'dark')) await toggle.click()
+    for (const width of [1440, 1280, 768, 390]) {
+      await page.setViewportSize({ width, height: 900 })
+      for (const [hash, heading, landmark] of screens) {
+        await page.goto(`/#${hash}`)
+        await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible()
+        await expect(page.getByText(landmark, { exact: true }).first()).toBeVisible()
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+        if (gallery) await page.screenshot({ path: `${gallery}/${hash.split('?')[0]}-${theme}-${width}.png` })
+      }
     }
   }
   await page.route('**/api/v1/session', route => route.abort('connectionfailed'))

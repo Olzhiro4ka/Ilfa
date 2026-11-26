@@ -263,6 +263,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/invitation-reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Invitation Reviews */
+        get: operations["invitation_reviews_api_v1_invitation_reviews_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invitation-reviews/{patient_id}/approve-and-send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve Invitation */
+        post: operations["approve_invitation_api_v1_invitation_reviews__patient_id__approve_and_send_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/invitations": {
         parameters: {
             query?: never;
@@ -944,6 +978,17 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** InvitationDraft */
+        InvitationDraft: {
+            /** Blocks */
+            blocks: string[];
+            /** Reason */
+            reason: string;
+            /** Template Version */
+            template_version: number;
+            /** Text */
+            text: string;
+        };
         /** InvitationHistoryEntry */
         InvitationHistoryEntry: {
             /**
@@ -980,6 +1025,34 @@ export interface components {
              */
             id: string;
         };
+        /** InvitationQueued */
+        InvitationQueued: {
+            /**
+             * Campaign Id
+             * Format: uuid
+             */
+            campaign_id: string;
+            /**
+             * Is Demo
+             * @constant
+             */
+            is_demo: true;
+            /**
+             * Message Id
+             * Format: uuid
+             */
+            message_id: string;
+            /**
+             * Provider
+             * @constant
+             */
+            provider: "demo";
+            /**
+             * Status
+             * @constant
+             */
+            status: "queued";
+        };
         /** InvitationReason */
         InvitationReason: {
             /**
@@ -1000,6 +1073,48 @@ export interface components {
             rule_version: number;
             /** Source */
             source: string;
+        };
+        /** InvitationReview */
+        InvitationReview: {
+            /**
+             * As Of Date
+             * Format: date
+             */
+            as_of_date: string;
+            /** Blocked Reason */
+            blocked_reason: ("consent_required" | "draft_missing") | null;
+            /** Consent Granted */
+            consent_granted: boolean;
+            draft: components["schemas"]["InvitationDraft"] | null;
+            /**
+             * Eligible On
+             * Format: date
+             */
+            eligible_on: string;
+            /**
+             * Last Visit Date
+             * Format: date
+             */
+            last_visit_date: string;
+            /**
+             * Patient Id
+             * Format: uuid
+             */
+            patient_id: string;
+            /** Patient Name */
+            patient_name: string;
+            /**
+             * Reason Code
+             * @constant
+             */
+            reason_code: "LAPSED_AFTER_FIRST_VISIT";
+            /** Review Token */
+            review_token: string | null;
+            /**
+             * Snapshot Version
+             * Format: uuid
+             */
+            snapshot_version: string;
         };
         /** Membership */
         Membership: {
@@ -1081,6 +1196,17 @@ export interface components {
         Page_FileProgress_: {
             /** Items */
             items: components["schemas"]["FileProgress"][];
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+            /** Total */
+            total: number;
+        };
+        /** Page[InvitationReview] */
+        Page_InvitationReview_: {
+            /** Items */
+            items: components["schemas"]["InvitationReview"][];
             /** Limit */
             limit: number;
             /** Offset */
@@ -3105,6 +3231,181 @@ export interface operations {
             };
             /** @description Request Entity Too Large */
             413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    invitation_reviews_api_v1_invitation_reviews_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_InvitationReview_"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    approve_invitation_api_v1_invitation_reviews__patient_id__approve_and_send_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                patient_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitationQueued"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

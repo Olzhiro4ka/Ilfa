@@ -26,6 +26,7 @@ from app.ingestion.service import ImportErrorResponse
 from app.ingestion.storage import StorageUnavailable
 from app.invitations.api import router as invitations_router
 from app.messaging.api import router as messaging_router
+from app.messaging.invitations import InvitationConflict
 
 
 class Error(BaseModel):
@@ -138,6 +139,11 @@ def demo_logout(request: Request, response: Response) -> dict[str, bool]:
 @app.exception_handler(ImportErrorResponse)
 async def import_error(request: Request, exc: ImportErrorResponse):
     return error(request, exc.status, str(exc), exc.message)
+
+
+@app.exception_handler(InvitationConflict)
+async def invitation_error(request: Request, exc: InvitationConflict):
+    return error(request, 409, exc.code, str(exc))
 
 
 @app.exception_handler(StorageUnavailable)

@@ -19,7 +19,7 @@ make demo
 Первый запуск открывает кабинет для загрузки XLS. Для пустого стенда
 `make demo-seed` явно добавляет синтетическую пачку.
 `make demo-seed-invitations` добавляет пять учебных поводов для очереди на главной.
-[Проверка приглашений](docs/wiki/Invitation-review.md).
+[Проверка приглашений](docs/wiki/A10-invitation-queue.md).
 
 Откройте URL из вывода (обычно http://localhost:8080; если он уже занят —
 http://localhost:8082). Сохранённый адрес: `make demo-status`.

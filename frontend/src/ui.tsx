@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode, type Ref } from 'react'
 import { ApiError } from './api'
 
 type Resource<T> = { data?: T; error?: unknown; loading: boolean }
@@ -84,8 +84,8 @@ export function Toast() {
   return <div className="toast-region" role="status">{message && <p>{message}</p>}</div>
 }
 
-export function Panel({ title, children }: { title: string; children: ReactNode }) {
-  return <section className="panel"><h2>{title}</h2>{children}</section>
+export function Panel({ title, children, headingRef }: { title: string; children: ReactNode; headingRef?: Ref<HTMLHeadingElement> }) {
+  return <section className="panel"><h2 ref={headingRef} tabIndex={headingRef ? -1 : undefined}>{title}</h2>{children}</section>
 }
 
 export function Empty({ children = 'Данных пока нет.' }: { children?: ReactNode }) {
@@ -101,12 +101,12 @@ export function Table({ headings, rows }: { headings: string[]; rows: { key: str
 }
 
 export const pageSize = 20
-export function Pages({ offset, total, change, size = pageSize }: { offset: number; total: number; change: (offset: number) => void; size?: number }) {
+export function Pages({ offset, total, change, size = pageSize, disabled = false }: { offset: number; total: number; change: (offset: number) => void; size?: number; disabled?: boolean }) {
   if (total <= size && !offset) return null
   return <div className="actions">
-    <button disabled={!offset} onClick={() => change(Math.max(0, offset - size))}>Назад</button>
+    <button disabled={disabled || !offset} onClick={() => change(Math.max(0, offset - size))}>Назад</button>
     <span aria-live="polite">{total ? Math.min(offset + 1, total) : 0}–{Math.min(offset + size, total)} из {total}</span>
-    <button disabled={offset + size >= total} onClick={() => change(offset + size)}>Далее</button>
+    <button disabled={disabled || offset + size >= total} onClick={() => change(offset + size)}>Далее</button>
   </div>
 }
 
