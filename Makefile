@@ -42,3 +42,7 @@ ml-pilots:
 .PHONY: ml-pilots-test
 ml-pilots-test:
 	$(UV) --group ml python -m pytest -q ../tests/ml_pilots
+
+.PHONY: demo-seed-invitations
+demo-seed-invitations:
+	python3 scripts/demo/local.py seed-invitations

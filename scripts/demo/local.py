@@ -155,7 +155,7 @@ def verify_persistence(command, env, path, project, directory):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["start", "status", "stop", "check", "reset", "seed"])
+    parser.add_argument("action", choices=["start", "status", "stop", "check", "reset", "seed", "seed-invitations"])
     action = parser.parse_args().action
     for executable in ["docker", "openssl"]:
         if not shutil.which(executable):
@@ -169,7 +169,7 @@ def main():
         ) from None
     STATE.mkdir(mode=0o700, exist_ok=True)
     STATE.chmod(0o700)
-    if action in {"start", "stop", "reset", "seed"}:
+    if action in {"start", "stop", "reset", "seed", "seed-invitations"}:
         lock = (STATE / "lifecycle.lock").open("a")
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -281,6 +281,9 @@ def main():
             [sys.executable, "infra/bootstrap/compose-smoke.py", "--env-file", str(path),
              "--project", project, "--origin", values(path)["ILFA_PUBLIC_ORIGIN"], "--seed"], env=env,
         )
+    elif action == "seed-invitations":
+        with (ROOT / "scripts/demo/invitations.py").open() as source:
+            run(command + ["exec", "-T", "api", "python", "-"], env=env, stdin=source)
     elif action == "status":
         run(command + ["ps", "-a"], env=env)
         print(values(path)["ILFA_PUBLIC_ORIGIN"])
