@@ -16,3 +16,16 @@ vps/
 artifacts/
 frontend/test-results/
 frontend/playwright-report/
+
+/.ml-pilots/
+
+# Local development briefs, editor files and generated frontend output
+/docs/*-prompt.md
+/docs/*-prompts.md
+/Ilfa.code-workspace
+/frontend/node_modules/
+/frontend/dist/
+/graphify-out/
+.DS_Store
+/docs/development-plan.md
+/docs/ilfa-agent-development-plan.md

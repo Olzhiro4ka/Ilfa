@@ -108,6 +108,7 @@ async function installFixtureApi(page: Page) {
 
 const live = Boolean(process.env.ILFA_A10_URL)
 test('импорт XLS, кампания, события сообщения и окно результата', async ({ page }) => {
+  if (live) test.setTimeout(600_000)
   if (!live) await installFixtureApi(page)
   await page.goto('/#imports')
   if (live) await page.getByRole('button', { name: 'Войти', exact: true }).click()
@@ -116,7 +117,7 @@ test('импорт XLS, кампания, события сообщения и �
   ])
   await page.getByRole('button', { name: 'Загрузить и запустить импорт' }).click()
   const batch = page.getByRole('heading', { name: 'Состояние пачки' }).locator('..')
-  await expect(batch.getByText('Готово', { exact: true })).toBeVisible()
+  await expect(batch.getByText('Готово', { exact: true })).toBeVisible({ timeout: live ? 240_000 : 5_000 })
   const report = page.getByRole('heading', { name: 'Отчёт по файлам' }).locator('..')
   await expect(report.getByText('Импортирован', { exact: true })).toBeVisible()
   await expect(report.getByText('Дубликат', { exact: true })).toBeVisible()
@@ -144,6 +145,16 @@ test('импорт XLS, кампания, события сообщения и �
   })
   expect(patient).toBe(200)
 
+  let reviewedText: string | undefined
+  if (live && process.env.ILFA_E2E_CLINICAL === '1') {
+    await page.getByRole('link', { name: 'Пациенты и сегменты', exact: true }).click()
+    await page.getByRole('button', { name: 'Тестовый Пациент', exact: true }).click()
+    await page.getByRole('button', { name: 'Рассчитать по данным пациента' }).click()
+    await expect(page.getByText(/Вероятность возврата за 90 дней/)).toBeVisible()
+    await expect(page.getByText(/greeting-name@1/)).toBeVisible()
+    reviewedText = (await page.locator('.message-text').innerText()).trim()
+  }
+
   const campaigns = page.getByRole('link', { name: 'Рассылки', exact: true })
   await campaigns.focus()
   await page.keyboard.press('Enter')
@@ -163,6 +174,20 @@ test('импорт XLS, кампания, события сообщения и �
   await expect(page.getByRole('status').filter({ hasText: 'Тестовый результат' })).toContainText('Принято провайдером')
   const approve = page.getByRole('button', { name: 'Подтвердить аудиторию и текст' })
   await expect(approve).toBeDisabled()
+  if (live) {
+    if (reviewedText !== undefined) {
+      await page.getByText('Тексты для получателей', { exact: true }).click()
+      await expect(page.locator('details .message-preview .message-text')).toContainText(reviewedText)
+    }
+    const rejected = await page.evaluate(async () => {
+      const campaign = (await (await fetch('/api/v1/campaigns')).json())[0]
+      const path = `/api/v1/campaigns/${campaign.id}`
+      const start = await fetch(`${path}/start`, { method: 'POST' })
+      const queue = await (await fetch(`${path}/messages`)).json()
+      return { status: start.status, total: queue.total }
+    })
+    expect(rejected).toEqual({ status: 409, total: 0 })
+  }
   await page.getByRole('checkbox', { name: 'Состав аудитории и текст проверены' }).check()
   await approve.click()
   await page.getByRole('button', { name: 'Запустить деморассылку' }).click()
@@ -192,7 +217,7 @@ test('импорт XLS, кампания, события сообщения и �
     await page.getByRole('link', { name: 'Данные и импорт', exact: true }).click()
     await page.getByLabel('Файлы XLS').setInputFiles(process.env.ILFA_A10_RETURN_XLS!)
     await page.getByRole('button', { name: 'Загрузить и запустить импорт' }).click()
-    await expect(page.getByRole('heading', { name: 'Состояние пачки' }).locator('..').getByText('Готово', { exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Состояние пачки' }).locator('..').getByText('Готово', { exact: true })).toBeVisible({ timeout: 240_000 })
     await expect.poll(async () => page.evaluate(async id =>
       (await (await fetch(`/api/v1/campaigns/${id}/results`)).json()).treatment.visits, selected),
       { timeout: 70000 }).toBe(1)
@@ -205,6 +230,9 @@ test('импорт XLS, кампания, события сообщения и �
     await page.reload()
     const after = await page.evaluate(async id => (await (await fetch(`/api/v1/campaigns/${id}/results`)).json()).treatment, selected)
     expect(after.returned_patients).toBe(1)
+    await page.getByRole('link', { name: 'Пациенты и сегменты', exact: true }).click()
+    await page.getByRole('button', { name: 'Тестовый Пациент', exact: true }).click()
+    await expect(page.getByRole('cell', { name: 'Неизвестна', exact: true })).toBeVisible()
   }
 
 })
@@ -332,4 +360,29 @@ test('рабочие экраны в четырёх размерах и недо
   await page.reload()
   await expect(page.getByRole('alert')).toContainText('Связь с API прервалась')
   await expect(page.getByRole('heading', { name: 'Загрузите данные для первого среза' })).toHaveCount(0)
+})
+
+test('обзор сворачивает длинную таблицу и переключает страницы по 25 или 50 строк', async ({ page }) => {
+  test.skip(live, 'Длинная таблица проверяется на синтетическом ответе.')
+  await installFixtureApi(page)
+  await page.route('**/api/v1/overview', route => route.fulfill({ json: {
+    snapshot: { as_of_date: '2026-11-24' },
+    visit_count: 60, patient_count: 60, revenue: '60.00',
+    visits_daily: [], visits_monthly: [], ltv_cohorts: [],
+    service_revenue: Array.from({ length: 60 }, (_, index) => ({
+      service_name: `Услуга ${index + 1}`, quantity: '1', revenue: '1.00',
+    })),
+  } }))
+  await page.goto('/#overview')
+  const section = page.locator('details').filter({ hasText: 'Выручка по услугам' })
+  await expect(section.getByRole('table')).toBeHidden()
+  await section.locator('summary').click()
+  await expect(section.getByRole('row')).toHaveCount(26)
+  await section.getByRole('button', { name: 'Далее' }).click()
+  await expect(section.getByRole('cell', { name: 'Услуга 26', exact: true })).toBeVisible()
+  await section.getByLabel('Строк на странице').selectOption('50')
+  await expect(section.getByRole('row')).toHaveCount(51)
+  await section.getByRole('button', { name: 'Далее' }).click()
+  await expect(section.getByRole('row')).toHaveCount(11)
+  await expect(section.getByRole('button', { name: 'Далее' })).toBeDisabled()
 })

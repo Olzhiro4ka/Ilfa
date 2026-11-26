@@ -1,6 +1,6 @@
 # Отчёт A10: локальная приёмка
 
-[Оглавление](Home.md) · [План](../development-plan.md)
+[Оглавление](Home.md)
 
 Проверено локально 24.11.2026. Draft PR: [#12](https://github.com/Olzhiro4ka/Ilfa/pull/12).
 

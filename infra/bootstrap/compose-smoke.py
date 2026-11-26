@@ -60,6 +60,13 @@ def run(command, **kwargs):
     return subprocess.run(command, check=True, **kwargs)
 
 
+def start_worker():
+    worker = run(compose + ["ps", "-aq", "worker"], capture_output=True, text=True).stdout.strip()
+    assert worker
+    # Start exactly the existing worker. Compose start also re-runs one-shot dependencies.
+    run(["docker", "start", worker], stdout=subprocess.DEVNULL)
+
+
 def sql(query):
     return run(
         compose
@@ -178,8 +185,8 @@ def crash_and_recover(batch_id):
             ),
             timeout=15,
         )
-        run(compose + ["start", "worker"], stdout=subprocess.DEVNULL)
-        eventually(lambda: int(sql(query + " AND j.status='running'")) > 0, timeout=30)
+        start_worker()
+        eventually(lambda: int(sql(query + " AND j.status='running'")) > 0, timeout=90)
         run(compose + ["stop", "-t", "0", "worker"], stdout=subprocess.DEVNULL)
     finally:
         locker.terminate()
@@ -188,7 +195,7 @@ def crash_and_recover(batch_id):
             "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
             f"WHERE wait_event='PgSleep' AND query LIKE '%{lock_key}%'"
         )
-        run(compose + ["start", "worker"], stdout=subprocess.DEVNULL)
+        start_worker()
     eventually(lambda: int(sql(query + " AND j.status='succeeded' AND j.attempts>1")) > 0)
     print("Redis worker recovery verified after lease expiry")
 
@@ -372,7 +379,7 @@ def campaign_flow():
                 f"UPDATE jobs SET payload=jsonb_build_object('message_id', '{new_id}') WHERE id='{job_id}'; "
                 f"UPDATE messages SET id='{new_id}' WHERE id='{old_id}'; COMMIT"
             )
-        run(compose + ["start", "worker"], stdout=subprocess.DEVNULL)
+        start_worker()
 
         def complete():
             messages = request(path + "/messages?limit=100")["items"]
@@ -457,7 +464,7 @@ def campaign_flow():
                 ],
                 stdout=subprocess.DEVNULL,
             )
-        run(compose + ["start", "worker"], stdout=subprocess.DEVNULL)
+        start_worker()
         time.sleep(5)
         assert sql("SELECT count(*) FROM demo_submissions") == "24"
         assert len(request(path + "/messages?limit=100")["items"]) == 25
@@ -496,7 +503,7 @@ def check_smoke():
             restore_database(batch)
     finally:
         if args.recovery:
-            run(compose + ["start", "worker"], stdout=subprocess.DEVNULL)
+            start_worker()
 
 
 def seed_view():

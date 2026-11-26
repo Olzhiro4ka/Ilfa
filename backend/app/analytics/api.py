@@ -287,7 +287,11 @@ async def patient(
     visits = await rows(
         connection,
         f"""
-        SELECT visit_id AS id, visit_date, revenue::text AS revenue FROM {schema}.stg_visits
+        SELECT v.visit_id AS id, v.visit_date,
+               CASE WHEN EXISTS (SELECT 1 FROM {schema}.stg_visit_services s
+                                 WHERE s.visit_id = v.visit_id)
+                    THEN v.revenue::text END AS revenue
+        FROM {schema}.stg_visits v
         WHERE patient_id = :patient ORDER BY visit_date DESC, visit_id LIMIT :limit OFFSET :offset
     """,
         patient=patient_id,

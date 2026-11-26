@@ -186,9 +186,6 @@ def parse_sheet(sheet: xlrd.sheet.Sheet, filename_number: str | None) -> Card:
                 number(amount, scale=2),
             )
         )
-    if not lines:
-        raise InvalidCard("XLS_REQUIRED_FIELD_MISSING")
-
     return Card(
         number=visit_number,
         visit_date=visit_date,

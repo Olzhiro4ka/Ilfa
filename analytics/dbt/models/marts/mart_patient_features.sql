@@ -6,7 +6,8 @@ with rfm as (
            max(v.visit_date) as last_visit_date,
            v.as_of_date - max(v.visit_date) as recency_days,
            count(*) as frequency,
-           sum(v.revenue) as monetary
+           sum(v.revenue) as monetary,
+           count(*) filter (where not v.revenue_known) as unknown_revenue_visits
     from {{ ref('stg_visits') }} v
     join {{ ref('stg_patients') }} p using (patient_id)
     group by v.patient_id, p.surname, p.given_name, v.as_of_date

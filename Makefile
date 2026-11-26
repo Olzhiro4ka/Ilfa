@@ -30,3 +30,15 @@ demo-reset:
 .PHONY: demo-seed
 demo-seed:
 	python3 scripts/demo/local.py seed
+
+.PHONY: ml-pilots
+ml-pilots:
+	@cd backend && status=0; for pilot in visits replies; do \
+		for action in generate train evaluate demo; do \
+			uv run --locked --group ml python -m ml_pilots $$pilot $$action || { status=1; break; }; \
+		done; \
+	done; exit $$status
+
+.PHONY: ml-pilots-test
+ml-pilots-test:
+	$(UV) --group ml python -m pytest -q ../tests/ml_pilots

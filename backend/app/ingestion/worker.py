@@ -64,8 +64,13 @@ class ImportWorker:
             await connection.execute(
                 text("""
             SELECT id FROM import_source_files WHERE source_system = :source AND sha256 = :sha
+                AND NOT (:reprocessable AND status = 'rejected'
+                         AND reason_code = 'XLS_REQUIRED_FIELD_MISSING' AND visit_id IS NULL)
         """),
-                {"source": row["source_system"], "sha": row["sha256"]},
+                {
+                    "source": row["source_system"], "sha": row["sha256"],
+                    "reprocessable": card is not None and not card.services,
+                },
             )
         ).scalar_one_or_none()
         if prior is not None:
@@ -77,15 +82,18 @@ class ImportWorker:
             await self.mark(connection, file_id, status, failure.code)
         else:
             status, reason, visit_id = await self.normalize(connection, row, card, failure)
-            source_file_id = uuid4()
-            await connection.execute(
+            source_file_id = await connection.scalar(
                 text("""
                 INSERT INTO import_source_files (id, source_system, sha256, visit_id, status,
                                                  reason_code)
                 VALUES (:id, :source, :sha, :visit, :status, :reason)
+                ON CONFLICT (source_system, sha256) DO UPDATE SET
+                    visit_id = excluded.visit_id, status = excluded.status,
+                    reason_code = excluded.reason_code
+                RETURNING id
             """),
                 {
-                    "id": source_file_id,
+                    "id": uuid4(),
                     "source": row["source_system"],
                     "sha": row["sha256"],
                     "visit": visit_id,
@@ -193,6 +201,8 @@ class ImportWorker:
         await connection.execute(
             text("DELETE FROM visit_services WHERE visit_id = :id"), {"id": visit_id}
         )
+        if not card.services:
+            return "imported", None, visit_id
         await connection.execute(
             text("""
             INSERT INTO visit_services

@@ -213,8 +213,19 @@ function Campaign({ id, canEdit, changed, showMessages }: { id: string; canEdit:
           {template ? <div className="message-preview">
             <strong>Стоматология «Ильфа»</strong>
             <p className="message-text">{template.rendered_text}</p>
-            <small className="muted">Шаблон v{template.version}{template.allowed_slots.includes('greeting') && ' · имя в примере вымышленное'}</small>
+            {template.reason && <p>{template.reason}</p>}
+            {template.blocks && <small className="muted">{template.blocks.join(' · ')}</small>}
+            <small className="muted">{template.blocks ? 'Общий вариант' : `Шаблон v${template.version}`}</small>
           </div> : <p className="muted">После расчёта здесь появится текст сообщения.</p>}
+          {!!preview?.examples.some(example => example.assignment === 'treatment' && example.blocks) && <details>
+            <summary>Тексты для получателей</summary>
+            {preview.examples.filter(example => example.assignment === 'treatment' && example.blocks).map(example =>
+              <div className="message-preview" key={example.patient_id}>
+                <p className="message-text">{example.text}</p>
+                <small className="muted">{example.blocks?.join(' · ')}</small>
+              </div>
+            )}
+          </details>}
           {canEdit && data.status === 'draft' && preview && <>
             <button disabled={busy} onClick={() => void action('demo-test')}>Проверить на тестовом получателе</button>
             {test && <p className="notice" role="status">Тестовый результат · {label(test.status)} · шаблон v{test.template.version}. Получатель синтетический.</p>}

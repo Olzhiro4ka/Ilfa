@@ -199,6 +199,9 @@ def test_campaign_lifecycle(integration, monkeypatch):
     approved = ok(client.post(path + "/approve", json={"review_token": preview["review_token"]}))
     assert approved["approved_by"] == "operator-demo" and approved["approved_at"]
     assert approved["template"] == preview["template"]
+    reviewed_texts = {row["patient_id"]: row["text"] for row in preview["examples"]
+                      if row["assignment"] == "treatment"}
+    assert len(reviewed_texts) == 3
 
     from app.messaging import service
 
@@ -233,6 +236,9 @@ def test_campaign_lifecycle(integration, monkeypatch):
 
         class InterruptedDemoProvider(DemoProvider):
             async def submit(self, connection, idempotency_key, body):
+                recipient = next(row["patient_id"] for row in listed
+                                 if row["id"] == str(idempotency_key))
+                assert body == reviewed_texts[recipient]
                 await super().submit(connection, idempotency_key, body)
                 raise RuntimeError("interrupted after provider submission")
 
@@ -347,7 +353,11 @@ def test_fresh_visit_and_cancel_prevent_demo_submission(integration):
         response = client.post("/api/v1/campaigns", json={})
         assert response.status_code == 201, response.text
         path = "/api/v1/campaigns/" + response.json()["id"]
-        assert client.post(path + "/approve").status_code == 200
+        assert client.post(path + "/start").status_code == 409
+        response = client.post(path + "/preview")
+        assert response.status_code == 200, response.text
+        review = response.json()
+        assert client.post(path + "/approve", json={"review_token": review["review_token"]}).status_code == 200
         assert client.post(path + "/start").status_code == 200
         return path
 

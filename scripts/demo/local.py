@@ -50,7 +50,12 @@ def compose(path, project):
     env = os.environ.copy()
     for key in values(path):
         env.pop(key, None)
-    return ["docker", "compose", "--env-file", str(path), "-p", project], env
+    command = ["docker", "compose", "--env-file", str(path), "-p", project]
+    if env.get("ILFA_MODEL_DIRECTORY"):
+        command += ["-f", "compose.yaml", "-f", "compose.clinical.yaml"]
+        env.setdefault("ILFA_MODEL_UID", str(os.getuid()))
+        env.setdefault("ILFA_MODEL_GID", str(os.getgid()))
+    return command, env
 
 
 def up(path, project):
@@ -68,7 +73,8 @@ def up(path, project):
                         f"Port {port} is occupied. Free it or change ILFA_HTTP_PORT and ILFA_PUBLIC_ORIGIN in {path}."
                     ) from None
                 time.sleep(0.5)
-    run(command + ["up", "-d", "--build", "--wait", "--wait-timeout", "300"], env=env)
+    run(command + ["build", "api", "frontend"], env=env)
+    run(command + ["up", "-d", "--no-build", "--wait", "--wait-timeout", "300"], env=env)
     # Check both production frontend and protected API through the same origin.
     from urllib.request import Request, urlopen
 
@@ -179,7 +185,10 @@ def main():
              "--format", "{{.Name}}"], capture_output=True, text=True,
         ).stdout.splitlines()
         existing = sorted(name for name in volumes if name.startswith("ilfa-local-"))
-        if project_file.exists() != path.exists() or (not project_file.exists() and existing):
+        new_isolated = action == "start" and os.getenv("ILFA_DEMO_NEW_ISOLATED") == "1"
+        if project_file.exists() != path.exists() or (
+            not project_file.exists() and existing and not new_isolated
+        ):
             raise RuntimeError(
                 "Local demo binding is incomplete. Restore .demo/project and .demo/runtime.env "
                 "from the same backup. Existing local PostgreSQL volumes: "
@@ -200,6 +209,11 @@ def main():
         with tempfile.TemporaryDirectory(prefix="ilfa-a10-") as directory:
             path = Path(directory) / "runtime.env"
             generate(path, free_port(0))
+            private_model = Path(directory) / "model"
+            run(["uv", "run", "--locked", "--group", "ml", "python", "-m",
+                 "app.clinical_ml.model_store", "synthetic", str(private_model / "model.joblib")],
+                cwd=ROOT / "backend")
+            os.environ["ILFA_MODEL_DIRECTORY"] = str(private_model)
             command, env = compose(path, project)
             try:
                 up(path, project)
@@ -226,6 +240,7 @@ def main():
                      "scripts/demo/generate.py", str(generated)])
                 browser_env = env | {
                     "ILFA_A10_URL": values(path)["ILFA_PUBLIC_ORIGIN"],
+                    "ILFA_E2E_CLINICAL": "1",
                     "ILFA_A10_RETURN_XLS": str(generated / "return.xls"),
                 }
                 run(
