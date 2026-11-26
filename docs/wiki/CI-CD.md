@@ -24,4 +24,4 @@ Helm lint/template и манифестные проверки перенесен
 K3s-путём согласно [ADR 0003](../adr/0003-local-first.md), бизнес-проверки сохранены.
 Старый scripts/deploy-demo.sh сохранён: audit/self-test используются CI;
 его удалённый deploy не вызывается. Публичный rollout/rollback не проверен.
-Будущая single-VPS доставка описана задачей A11 в [плане](../development-plan.md).
+Развёртывание на одном VPS отложено согласно [ADR 0003](../adr/0003-local-first.md).
