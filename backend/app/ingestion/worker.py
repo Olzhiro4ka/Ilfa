@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import text
 
+from app.invitations.service import refresh_patient
 from app.jobs import JobType, RetryJob
 
 from .service import finish_batch, lock_batch
@@ -152,17 +153,17 @@ class ImportWorker:
         if patient and patient["sex_source"] and card.sex:
             if patient["sex_source"].casefold() != card.sex.casefold():
                 return "needs_review", "XLS_PATIENT_KEY_CONFLICT", None
-        patient_id = patient["id"] if patient else uuid4()
-        await connection.execute(
+        patient_id = await connection.scalar(
             text("""
             INSERT INTO patients
                 (id, source_system, matching_name, surname, given_name, sex_source)
             VALUES (:id, :source, :key, :surname, :given_name, :sex)
             ON CONFLICT (source_system, matching_name) DO UPDATE
             SET sex_source = coalesce(patients.sex_source, excluded.sex_source)
+            RETURNING id
         """),
             {
-                "id": patient_id,
+                "id": patient["id"] if patient else uuid4(),
                 "source": source,
                 "key": card.patient_key,
                 "surname": card.surname,
@@ -201,8 +202,13 @@ class ImportWorker:
         await connection.execute(
             text("DELETE FROM visit_services WHERE visit_id = :id"), {"id": visit_id}
         )
-        if not card.services:
-            return "imported", None, visit_id
+        if card.services:
+            await self.save_services(connection, visit_id, card)
+        await refresh_patient(connection, patient_id)
+        return "imported", None, visit_id
+
+    @staticmethod
+    async def save_services(connection, visit_id, card):
         await connection.execute(
             text("""
             INSERT INTO visit_services
@@ -214,7 +220,6 @@ class ImportWorker:
                 for index, line in enumerate(card.services, 1)
             ],
         )
-        return "imported", None, visit_id
 
     @staticmethod
     async def mark(connection, file_id, status, reason, source_file_id=None):

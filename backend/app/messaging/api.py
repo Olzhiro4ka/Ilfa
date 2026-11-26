@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from app.core.audit import record_action
 from app.core.auth import Role, demo_enabled, require_role
 from app.db.database import engine
+from app.invitations.service import refresh_patient
 
 from . import service
 from .provider import DemoProvider, ProviderEvent, Status
@@ -393,6 +394,7 @@ async def set_consent(patient_id: UUID, body: ConsentChange, request: Request, c
         {"id": patient_id, "granted": body.granted, "actor": actor},
     )
     await record_action(connection, actor, "consent.grant" if body.granted else "consent.revoke", patient_id)
+    await refresh_patient(connection, patient_id)
     return {**service.DEMO, "granted": body.granted}
 
 

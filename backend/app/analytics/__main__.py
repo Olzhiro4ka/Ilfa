@@ -11,6 +11,7 @@ from app.db.database import engine
 from app.ingestion.service import ImportService
 from app.ingestion.storage import S3Storage
 from app.ingestion.worker import import_handlers
+from app.invitations.service import reconcile_failed, refresh_calendar
 from app.jobs import JobStore, OutboxPublisher, Worker
 from app.messaging.service import messaging_handlers
 
@@ -22,6 +23,10 @@ async def maintain(database, store, imports, publisher):
         await schedule_daily(database)
         await store.recover()
         await imports.reconcile()
+        async with database.begin() as connection:
+            await reconcile_failed(connection)
+        async with database.begin() as connection:
+            await refresh_calendar(connection)
         await publisher.publish()
         await asyncio.sleep(2)
 

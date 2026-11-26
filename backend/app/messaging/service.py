@@ -7,6 +7,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.analytics.refresh import snapshot_schema
+from app.invitations.service import lock_patient, refresh_patient
 from app.jobs import Job, JobType
 from app.jobs.store import enqueue
 
@@ -188,19 +189,17 @@ async def start(connection: AsyncConnection, record: dict) -> dict:
 async def record_event(connection: AsyncConnection, event: ProviderEvent) -> bool:
     if event.status not in {Status.ACCEPTED, Status.DELIVERED, Status.FAILED, Status.UNKNOWN}:
         raise HTTPException(422, "Недопустимый статус события")
+    patient_id = await connection.scalar(text("""
+        SELECT m.patient_id FROM messages m JOIN demo_submissions s ON s.message_id = m.id
+        WHERE m.id = :id
+    """), {"id": event.message_id})
+    if patient_id is None:
+        raise HTTPException(404, "Демо-отправка не найдена")
+    await lock_patient(connection, patient_id)
     message = await connection.scalar(
-        text("""
-        SELECT status FROM messages WHERE id = :id FOR UPDATE
-    """),
+        text("SELECT status FROM messages WHERE id = :id FOR UPDATE"),
         {"id": event.message_id},
     )
-    if message is None or not await connection.scalar(
-        text("""
-        SELECT EXISTS (SELECT 1 FROM demo_submissions WHERE message_id = :id)
-    """),
-        {"id": event.message_id},
-    ):
-        raise HTTPException(404, "Демо-отправка не найдена")
     inserted = await connection.scalar(
         text("""
         INSERT INTO message_provider_events (provider_event_id, message_id, status, occurred_at)
@@ -219,21 +218,27 @@ async def record_event(connection: AsyncConnection, event: ProviderEvent) -> boo
         """),
             {"status": event.status, "id": event.message_id},
         )
+    if event.status == Status.ACCEPTED:
+        await refresh_patient(connection, patient_id)
     return True
 
 
 async def send(
     connection: AsyncConnection, message_id: UUID, provider: Provider, *, job_id: UUID
 ) -> None:
-    campaign_id = await connection.scalar(
-        text("""
-        SELECT campaign_id FROM messages WHERE id = :id AND job_id = :job_id
-    """),
-        {"id": message_id, "job_id": job_id},
-    )
-    if campaign_id is None:
+    origin = (await connection.execute(text("""
+        SELECT campaign_id, invitation_id, patient_id FROM messages WHERE id = :id AND job_id = :job_id
+    """), {"id": message_id, "job_id": job_id})).one_or_none()
+    if origin is None:
         return
+    if origin.invitation_id is not None:
+        from app.invitations.service import send as send_invitation
+
+        await send_invitation(connection, message_id, provider, job_id=job_id)
+        return
+    campaign_id = origin.campaign_id
     record = await campaign(connection, campaign_id, lock=True)
+    patient_record = await lock_patient(connection, origin.patient_id)
     message = (
         await rows(
             connection,
@@ -248,10 +253,7 @@ async def send(
 
     reason = None
     patient = {"patient_id": message["patient_id"]}
-    # The consent writer uses the same row lock, including before a consent row exists.
-    given_name = await connection.scalar(
-        text("SELECT given_name FROM patients WHERE id = :patient_id FOR UPDATE"), patient
-    )
+    given_name = patient_record["given_name"]
     granted = await connection.scalar(
         text("""
         SELECT granted FROM messaging_consents WHERE patient_id = :patient_id
