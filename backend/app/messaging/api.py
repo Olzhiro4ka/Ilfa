@@ -16,9 +16,10 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.audit import record_action
 from app.core.auth import Role, demo_enabled, require_role
+from app.core.contracts import Page
 from app.db.database import engine
 
-from . import service
+from . import invitations, service
 from .provider import DemoProvider, ProviderEvent, Status
 from .results import results
 
@@ -130,6 +131,35 @@ class EventHistory(DemoView):
     items: list[EventView]
 
 
+class InvitationDraft(BaseModel):
+    text: str
+    blocks: list[str]
+    reason: str
+    template_version: int
+
+
+class InvitationReview(BaseModel):
+    patient_id: UUID
+    patient_name: str
+    last_visit_date: date
+    eligible_on: date
+    as_of_date: date
+    snapshot_version: UUID
+    reason_code: Literal["LAPSED_AFTER_FIRST_VISIT"]
+    consent_granted: bool
+    draft: InvitationDraft | None
+    blocked_reason: Literal["consent_required", "draft_missing"] | None
+    review_token: str | None
+
+
+class InvitationQueued(BaseModel):
+    campaign_id: UUID
+    message_id: UUID
+    status: Literal["queued"]
+    provider: Literal["demo"]
+    is_demo: Literal[True]
+
+
 class ConsentView(DemoView):
     granted: bool
 
@@ -198,6 +228,28 @@ def authorize_provider(authorization: Annotated[str, Header()] = "") -> None:
     secret = os.environ.get("ILFA_DEMO_PROVIDER_TOKEN", "")
     if len(secret) < 32 or not compare_digest(authorization.encode(), f"Bearer {secret}".encode()):
         raise HTTPException(401, "Недопустимый токен демо-провайдера")
+
+
+@router.get(
+    "/invitation-reviews", dependencies=[operator], response_model=Page[InvitationReview],
+)
+async def invitation_reviews(
+    connection: Conn, response: Response, limit: PageSize = 25, offset: Offset = 0,
+):
+    response.headers["Cache-Control"] = "no-store"
+    return await invitations.queue(connection, limit, offset)
+
+
+@router.post(
+    "/invitation-reviews/{patient_id}/approve-and-send",
+    dependencies=[operator],
+    response_model=InvitationQueued,
+    status_code=202,
+)
+async def approve_invitation(patient_id: UUID, body: ApproveRequest, request: Request, connection: Conn):
+    return await invitations.approve_and_send(
+        connection, patient_id, body.review_token, operator_identity(request),
+    )
 
 
 @router.post("/campaigns", dependencies=[operator], response_model=CampaignView, status_code=201)

@@ -15,7 +15,7 @@ type Options<T> = {
     ? { body?: B } : { body?: T extends { requestBody: { content: { 'multipart/form-data': unknown } } } ? FormData : never })
 
 export class ApiError extends Error {
-  constructor(readonly status: number, readonly requestId?: string, message?: string) {
+  constructor(readonly status: number, readonly requestId?: string, message?: string, readonly code?: string) {
     super(message || (status === 403 ? 'Недостаточно прав для этой операции.'
       : status === 401 ? 'Сессия завершилась. Войдите в кабинет снова.'
       : status === 409 ? 'Состояние изменилось или операция пока недоступна. Обновите данные.'
@@ -45,9 +45,11 @@ export async function api<P extends Route, M extends keyof paths[P] & string>(
   })
   if (!response.ok) {
     const error = await response.json().catch(() => undefined)
-    const message = error?.error?.message
-    throw new ApiError(response.status, response.headers.get('x-request-id') ?? undefined,
-      typeof message === 'string' && response.status < 500 ? message : undefined)
+    const details = error?.error ?? error
+    const message = details?.message
+    throw new ApiError(response.status, response.headers.get('x-request-id') ?? details?.request_id,
+      typeof message === 'string' && response.status < 500 ? message : undefined,
+      typeof details?.code === 'string' ? details.code : undefined)
   }
   return response.json()
 }

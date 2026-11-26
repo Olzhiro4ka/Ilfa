@@ -15,6 +15,7 @@ from .provider import TRANSITIONS, DemoProvider, Provider, ProviderEvent, Status
 from .templates import active_template, render
 
 MIN_RECENCY_DAYS = 180
+INVITATION_TEMPLATE_VERSION = 1
 SCENARIO = "lapsed-first-visit"
 DEMO = {"provider": "demo", "is_demo": True}
 
@@ -90,9 +91,13 @@ def invitation_template(audience=()):
         if configured is None:
             raise HTTPException(409, "Есть получатель без подходящего текста. Требуется ручная проверка")
         recipients[str(row["patient_id"])] = configured
+    return freeze_invitation_template(selected, recipients)
+
+
+def freeze_invitation_template(selected: dict, recipients: dict) -> dict:
     return {
         "recipient_drafts": recipients,
-        "id": "lapsed-first-visit-blocks", "version": 1, "allowed_slots": [],
+        "id": "lapsed-first-visit-blocks", "version": INVITATION_TEMPLATE_VERSION, "allowed_slots": [],
         "text": selected["text"], "rendered_text": selected["text"],
         "blocks": selected["blocks"], "reason": selected["reason"],
     }
@@ -112,6 +117,13 @@ async def approve(connection: AsyncConnection, record: dict, actor: str, expecte
     template = invitation_template(audience) if expected_review is not None else active_template()
     if expected_review is not None and review_token(record, snapshot, template, audience) != expected_review:
         raise HTTPException(409, "Состав аудитории или настройки изменились. Повторите проверку")
+    return await approve_frozen(connection, record, actor, snapshot, audience, template)
+
+
+async def approve_frozen(
+    connection: AsyncConnection, record: dict, actor: str, snapshot: dict, audience: list[dict],
+    template: dict,
+) -> dict:
     if audience:
         await connection.execute(
             text("""
