@@ -155,10 +155,16 @@ class InvitationReview(BaseModel):
 
 class InvitationQueued(BaseModel):
     campaign_id: UUID
-    message_id: UUID | None = None
-    status: Literal["queued", "channel_unconfigured"]
-    provider: Literal["demo"] | None = None
-    is_demo: bool
+    message_id: UUID
+    status: Literal["queued"]
+    provider: Literal["demo"]
+    is_demo: Literal[True]
+
+
+class InvitationApproved(BaseModel):
+    campaign_id: UUID
+    status: Literal["channel_unconfigured"]
+    is_demo: Literal[False]
 
 
 class ConsentView(DemoView):
@@ -246,7 +252,7 @@ async def invitation_reviews(
 @router.post(
     "/invitation-reviews/{patient_id}/approve-and-send",
     dependencies=[operator],
-    response_model=InvitationQueued,
+    response_model=Annotated[InvitationQueued | InvitationApproved, Field(discriminator="status")],
     status_code=202,
 )
 async def approve_invitation(patient_id: UUID, body: ApproveRequest, request: Request, connection: Conn):

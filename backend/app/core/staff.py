@@ -4,6 +4,7 @@ from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
 from secrets import token_urlsafe
+from threading import BoundedSemaphore
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -29,6 +30,7 @@ hasher = PasswordHasher()
 dummy_hash = hasher.hash(token_urlsafe(32))
 temporary_file = Path("/var/lib/ilfa/bootstrap/admin-password")
 account_lock = "SELECT pg_advisory_xact_lock(111001)"
+login_capacity = BoundedSemaphore(2)
 
 
 async def connection():
@@ -190,30 +192,61 @@ async def revoke(conn, employee):
     await conn.execute(text("DELETE FROM staff_sessions WHERE employee_id = :id"), {"id": employee})
 
 
-@router.post("/session/login", dependencies=[Depends(production_request)])
+async def admit_login():
+    if not login_capacity.acquire(blocking=False):
+        raise HTTPException(429, "Повторите вход через несколько минут")
+    try:
+        yield
+    finally:
+        login_capacity.release()
+
+
+async def check_login_limit(conn, login_hash):
+    attempts = await conn.scalar(text("""
+        SELECT count(*) FROM staff_login_attempts
+        WHERE login_hash = :login AND attempted_at >= now() - interval '5 minutes'
+    """), {"login": login_hash})
+    if attempts >= 15:
+        raise HTTPException(429, "Повторите вход через несколько минут")
+
+
+@router.post("/session/login", dependencies=[
+    Depends(production_request), Depends(admit_login, scope="function"),
+])
 async def login(body: Credentials, request: Request, response: Response):
     db = engine()
     account = None
     authenticated = False
+    login_name = body.login.lower()
+    login_hash = token_hash(login_name)
     try:
+        async with db.connect() as conn:
+            await check_login_limit(conn, login_hash)
+            encoded = await conn.scalar(text("""
+                SELECT password_hash FROM staff_accounts WHERE login = :login
+            """), {"login": login_name})
+        matches = await verified(encoded or dummy_hash, body.password)
+
         async with db.begin() as conn:
-            # Serialize the shared throttle and password changes, including across API replicas.
+            # Recheck access and the password hash after verification, inside the write transaction.
             await conn.execute(text(account_lock))
+            await check_login_limit(conn, login_hash)
             await conn.execute(text("""
                 DELETE FROM staff_login_attempts WHERE attempted_at < now() - interval '5 minutes'
             """))
-            if await conn.scalar(text("SELECT count(*) FROM staff_login_attempts")) >= 30:
-                raise HTTPException(429, "Повторите вход через несколько минут")
             account = (await conn.execute(text("""
                 SELECT * FROM staff_accounts WHERE login = :login
-            """), {"login": body.login.lower()})).mappings().first()
-            matches = await verified(account["password_hash"] if account else dummy_hash, body.password)
-            if matches and account is not None and not account["blocked"] and not account["temporary_used"]:
+            """), {"login": login_name})).mappings().first()
+            if (matches and account is not None and account["password_hash"] == encoded
+                    and not account["blocked"] and not account["temporary_used"]):
                 if account["temporary"]:
                     await conn.execute(text("""
                         UPDATE staff_accounts SET temporary_used = true WHERE id = :id
                     """), {"id": account["id"]})
                 await conn.execute(text("DELETE FROM staff_sessions WHERE expires_at <= now()"))
+                await conn.execute(text("DELETE FROM staff_login_attempts WHERE login_hash = :login"), {
+                    "login": login_hash,
+                })
                 token = token_urlsafe(32)
                 await conn.execute(text("""
                     INSERT INTO staff_sessions (token_hash, employee_id, expires_at)
@@ -222,7 +255,9 @@ async def login(body: Credentials, request: Request, response: Response):
                 await audit(conn, account["id"], "staff.login", account["id"], request.state.request_id)
                 authenticated = True
             else:
-                await conn.execute(text("INSERT INTO staff_login_attempts DEFAULT VALUES"))
+                await conn.execute(text("""
+                    INSERT INTO staff_login_attempts (login_hash) VALUES (:login)
+                """), {"login": login_hash})
                 await audit(conn, "system", "staff.login", UUID(int=0), request.state.request_id, "denied")
     finally:
         await db.dispose()

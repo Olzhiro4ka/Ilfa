@@ -43,9 +43,14 @@ def upgrade():
     op.execute("CREATE INDEX staff_sessions_employee ON staff_sessions (employee_id)")
     op.execute("""
         CREATE TABLE staff_login_attempts (
+            login_hash text NOT NULL,
             attempted_at timestamptz NOT NULL DEFAULT clock_timestamp()
         )
     """)
+    op.execute("""
+        CREATE INDEX staff_login_attempts_login ON staff_login_attempts (login_hash, attempted_at)
+    """)
+    op.execute("CREATE INDEX staff_login_attempts_time ON staff_login_attempts (attempted_at)")
     op.execute("""
         ALTER TABLE staff_audit
             ADD COLUMN request_id uuid,

@@ -1252,6 +1252,24 @@ export interface components {
             /** Revision */
             revision: number;
         };
+        /** InvitationApproved */
+        InvitationApproved: {
+            /**
+             * Campaign Id
+             * Format: uuid
+             */
+            campaign_id: string;
+            /**
+             * Is Demo
+             * @constant
+             */
+            is_demo: false;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            status: "channel_unconfigured";
+        };
         /** InvitationBlock */
         InvitationBlock: {
             /** Id */
@@ -1313,17 +1331,26 @@ export interface components {
              * Format: uuid
              */
             campaign_id: string;
-            /** Is Demo */
-            is_demo: boolean;
-            /** Message Id */
-            message_id?: string | null;
-            /** Provider */
-            provider?: "demo" | null;
             /**
-             * Status
+             * Is Demo
+             * @constant
+             */
+            is_demo: true;
+            /**
+             * Message Id
+             * Format: uuid
+             */
+            message_id: string;
+            /**
+             * Provider
+             * @constant
+             */
+            provider: "demo";
+            /**
+             * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */
-            status: "queued" | "channel_unconfigured";
+            status: "queued";
         };
         /** InvitationReason */
         InvitationReason: {
@@ -3717,7 +3744,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["InvitationQueued"];
+                    "application/json": components["schemas"]["InvitationQueued"] | components["schemas"]["InvitationApproved"];
                 };
             };
             /** @description Unauthorized */

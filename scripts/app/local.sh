@@ -12,6 +12,10 @@ case "$state" in
   /*) ;;
   *) echo "ILFA_APP_STATE должен быть абсолютным путём" >&2; exit 64 ;;
 esac
+canonical_path() {
+  python3 -c 'import sys; from pathlib import Path; print(Path(sys.argv[1]).resolve())' "$1"
+}
+state=$(canonical_path "$state")
 case "$state/" in
   "$(pwd -P)/"*) echo "Храните рабочую конфигурацию вне Git" >&2; exit 64 ;;
 esac
@@ -28,7 +32,6 @@ compose() (
   fi
 )
 initialize() {
-  if [ -L "$state" ]; then echo "Каталог состояния не может быть ссылкой" >&2; exit 64; fi
   mkdir -p "$state"
   chmod 700 "$state"
   (set -C; printf '%s\n' "$project" > "$state/project") 2>/dev/null || true
@@ -79,6 +82,7 @@ case "${1:-}" in
     test -f "$state/app.env"
     destination=${2:?Укажите абсолютный путь новой копии}
     case "$destination" in /*) ;; *) exit 64 ;; esac
+    destination=$(canonical_path "$destination")
     case "$destination/" in "$(pwd -P)/"*|"$state/"*) exit 64 ;; esac
     mkdir "$destination"
     compose stop frontend api worker s3

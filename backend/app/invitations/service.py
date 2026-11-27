@@ -178,6 +178,8 @@ async def refresh_locked(connection, patient, today):
         SELECT EXISTS (SELECT 1 FROM invitation_reviews
           WHERE patient_id = :id AND status = 'approved' AND fingerprint = :fingerprint)
     """), {"id": patient_id, "fingerprint": fingerprint}):
+        if pending:
+            await stop_review(connection, pending, rules.CHANGED, facts)
         return
     invitation_id = pending["id"] if pending else uuid4()
     await connection.execute(text("""

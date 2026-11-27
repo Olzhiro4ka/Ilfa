@@ -2,6 +2,8 @@ import { useCallback, useRef, useState } from 'react'
 import { api, ApiError, type Schema } from './api'
 import { Content, date, Empty, number, Pages, Problem, useResource } from './ui'
 
+type InvitationReceipt = Schema<'InvitationQueued'> | Schema<'InvitationApproved'>
+
 const pageSize = 25
 const blockMessages = {
   consent_required: 'Зафиксируйте действующее согласие в карточке пациента.',
@@ -25,7 +27,7 @@ function ReviewQueue({ production }: { production?: boolean }) {
   const [offset, setOffset] = useState(0)
   const [selection, setSelection] = useState('')
   const [busy, setBusy] = useState(false)
-  const [sent, setSent] = useState<Schema<'InvitationQueued'>>()
+  const [sent, setSent] = useState<InvitationReceipt>()
   const heading = useRef<HTMLHeadingElement>(null)
   const load = useCallback((signal: AbortSignal) => api('/api/v1/invitation-reviews', 'get', {
     query: { limit: pageSize, offset }, signal,
@@ -39,7 +41,7 @@ function ReviewQueue({ production }: { production?: boolean }) {
   return <>
     <div className="review-receipt" role="status">
       {sent?.status === 'channel_unconfigured' && <p>Приглашение утверждено. Канал доставки не настроен.</p>}
-      {sent?.message_id && <p>Приглашение передано в демо-очередь. <a href={`#messages?campaign=${encodeURIComponent(sent.campaign_id)}&message=${encodeURIComponent(sent.message_id)}`}>Открыть в журнале</a></p>}
+      {sent?.status === 'queued' && <p>Приглашение передано в демо-очередь. <a href={`#messages?campaign=${encodeURIComponent(sent.campaign_id)}&message=${encodeURIComponent(sent.message_id)}`}>Открыть в журнале</a></p>}
     </div>
     <Content value={queue}>{data => <>
       <div className="review-overview">
@@ -84,7 +86,7 @@ function ReviewDetail({ item, heading, canSubmit, busy, setBusy, refresh, back, 
   setBusy: (value: boolean) => void
   refresh: () => void
   back: () => void
-  complete: (result: Schema<'InvitationQueued'>) => void
+  complete: (result: InvitationReceipt) => void
 }) {
   const [failure, setFailure] = useState<unknown>()
   const [rejectedToken, setRejectedToken] = useState<string>()

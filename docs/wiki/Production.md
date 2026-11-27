@@ -88,13 +88,21 @@ UUID текущей модели через `--compare-version`. Для синт
 реального экспорта используйте явно заданный seed:
 
 ```sh
+read -r model_version
 sh scripts/app/local.sh compose exec -T api python -m app.clinical_ml.evaluate \
-  . <UUID-версии> --cutoff 2025-01-01 --observed-until 2025-12-31 \
+  . "$model_version" --cutoff 2025-01-01 --observed-until 2025-12-31 \
   --synthetic-seed 4110
 ```
 
-Оценка сохраняется в хранилище. Для экспорта добавьте `--output` с
-новым локальным путём. Старая доверенная модель импортируется вручную
+Оценка сохраняется в хранилище. Для экспорта добавьте к команде
+`--output /tmp/ilfa-evaluation.json` и скопируйте файл на хост:
+
+```sh
+sh scripts/app/local.sh compose cp api:/tmp/ilfa-evaluation.json "$HOME/ilfa-evaluation.json"
+sh scripts/app/local.sh compose exec -T api rm /tmp/ilfa-evaluation.json
+```
+
+Старая доверенная модель импортируется вручную
 командой `python -m app.clinical_ml.model_store import-trusted <файл>
 --revision <ревизия>` из подготовленного контейнера. Доступ на запись
 в хранилище даёт возможность подменить исполняемый joblib. Выдавайте его

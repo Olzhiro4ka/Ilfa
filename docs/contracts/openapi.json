@@ -1173,6 +1173,32 @@
         "title": "InvitationApproval",
         "type": "object"
       },
+      "InvitationApproved": {
+        "properties": {
+          "campaign_id": {
+            "format": "uuid",
+            "title": "Campaign Id",
+            "type": "string"
+          },
+          "is_demo": {
+            "const": false,
+            "title": "Is Demo",
+            "type": "boolean"
+          },
+          "status": {
+            "const": "channel_unconfigured",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "campaign_id",
+          "status",
+          "is_demo"
+        ],
+        "title": "InvitationApproved",
+        "type": "object"
+      },
       "InvitationBlock": {
         "properties": {
           "id": {
@@ -1321,45 +1347,31 @@
             "type": "string"
           },
           "is_demo": {
+            "const": true,
             "title": "Is Demo",
             "type": "boolean"
           },
           "message_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Message Id"
+            "format": "uuid",
+            "title": "Message Id",
+            "type": "string"
           },
           "provider": {
-            "anyOf": [
-              {
-                "const": "demo",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Provider"
+            "const": "demo",
+            "title": "Provider",
+            "type": "string"
           },
           "status": {
-            "enum": [
-              "queued",
-              "channel_unconfigured"
-            ],
+            "const": "queued",
             "title": "Status",
             "type": "string"
           }
         },
         "required": [
           "campaign_id",
+          "message_id",
           "status",
+          "provider",
           "is_demo"
         ],
         "title": "InvitationQueued",
@@ -2815,6 +2827,7 @@
     }
   },
   "info": {
+    "description": "В рабочем режиме для запросов, изменяющих состояние, требуется заголовок Origin, совпадающий с адресом кабинета. Это касается и входа в кабинет.",
     "title": "Ильфа",
     "version": "0.1.0"
   },
@@ -5212,7 +5225,22 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InvitationQueued"
+                  "discriminator": {
+                    "mapping": {
+                      "channel_unconfigured": "#/components/schemas/InvitationApproved",
+                      "queued": "#/components/schemas/InvitationQueued"
+                    },
+                    "propertyName": "status"
+                  },
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/InvitationQueued"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvitationApproved"
+                    }
+                  ],
+                  "title": "Response Approve Invitation Api V1 Invitation Reviews  Patient Id  Approve And Send Post"
                 }
               }
             },
