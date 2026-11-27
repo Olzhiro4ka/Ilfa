@@ -104,7 +104,19 @@ case "${1:-}" in
     tar -C "$ILFA_APP_MODELS" -xf "$source/models.tar"
     compose up -d --wait postgres
     compose exec -T postgres pg_restore -U ilfa -d ilfa --exit-on-error --single-transaction       < "$source/postgres.dump"
-      -c "DELETE FROM staff_sessions; UPDATE job_outbox SET published_at = NULL WHERE job_id IN (SELECT id FROM jobs WHERE status = 'pending');"
+    compose exec -T postgres psql -U ilfa -d ilfa -v ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+DO $restore$
+BEGIN
+    IF to_regclass('public.staff_sessions') IS NOT NULL THEN
+        DELETE FROM staff_sessions;
+    END IF;
+END
+$restore$;
+UPDATE job_outbox SET published_at = NULL
+WHERE job_id IN (SELECT id FROM jobs WHERE status = 'pending');
+COMMIT;
+SQL
     echo "Копия восстановлена. Проверьте адрес в app.env и запустите app-start."
     ;;
   status) if [ -f "$state/app.env" ]; then compose ps -a; else echo "Рабочий кабинет не настроен"; fi ;;
