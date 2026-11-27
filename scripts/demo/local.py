@@ -155,7 +155,7 @@ def verify_persistence(command, env, path, project, directory):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["start", "status", "stop", "check", "reset", "seed", "seed-invitations"])
+    parser.add_argument("action", choices=["start", "status", "stop", "toggle", "check", "reset", "seed", "seed-invitations"])
     action = parser.parse_args().action
     for executable in ["docker", "openssl"]:
         if not shutil.which(executable):
@@ -169,7 +169,7 @@ def main():
         ) from None
     STATE.mkdir(mode=0o700, exist_ok=True)
     STATE.chmod(0o700)
-    if action in {"start", "stop", "reset", "seed", "seed-invitations"}:
+    if action in {"start", "stop", "toggle", "reset", "seed", "seed-invitations"}:
         lock = (STATE / "lifecycle.lock").open("a")
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -185,7 +185,7 @@ def main():
              "--format", "{{.Name}}"], capture_output=True, text=True,
         ).stdout.splitlines()
         existing = sorted(name for name in volumes if name.startswith("ilfa-local-"))
-        new_isolated = action == "start" and os.getenv("ILFA_DEMO_NEW_ISOLATED") == "1"
+        new_isolated = action in {"start", "toggle"} and os.getenv("ILFA_DEMO_NEW_ISOLATED") == "1"
         if project_file.exists() != path.exists() or (
             not project_file.exists() and existing and not new_isolated
         ):
@@ -194,11 +194,22 @@ def main():
                 "from the same backup. Existing local PostgreSQL volumes: "
                 + (", ".join(existing) or "none detected")
             )
-        if not project_file.exists() and action != "start":
+        if not project_file.exists() and action not in {"start", "toggle"}:
             raise RuntimeError("Demo not initialized; run make demo.")
     project = project_file.read_text().strip() if project_file.exists() and action != "check" else None
     if project is not None and (not project.startswith("ilfa-local-") or not project[11:].isalnum()):
         raise RuntimeError("Invalid local project marker; refusing to operate.")
+    if action == "toggle":
+        action = "start"
+        if project:
+            command, env = compose(path, project)
+            active = run(
+                [*command, "--profile", "*", "ps", "-q"], env=env,
+                capture_output=True, text=True,
+            ).stdout.strip()
+            if active:
+                action = "stop"
+
     if action == "check":
         if not shutil.which("npm") or not shutil.which("uv"):
             raise RuntimeError(
@@ -261,7 +272,7 @@ def main():
         generate(path, port)
         project_file.write_text(project + "\n")
         project_file.chmod(0o600)
-    else:
+    elif action != "stop":
         attached = set(run(
             ["docker", "volume", "ls", "--filter", f"label=com.docker.compose.project={project}",
              "--format", "{{.Name}}"], capture_output=True, text=True,
@@ -288,7 +299,7 @@ def main():
         run(command + ["ps", "-a"], env=env)
         print(values(path)["ILFA_PUBLIC_ORIGIN"])
     elif action == "stop":
-        run(command + ["stop"], env=env)
+        run(command + ["--profile", "*", "stop"], env=env)
     else:
         if input(f"Type {project} to delete ONLY this demo and its volumes: ") != project:
             raise RuntimeError("Reset cancelled; no data removed.")
