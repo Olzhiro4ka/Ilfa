@@ -9,6 +9,8 @@ from starlette.exceptions import HTTPException as StarletteError
 
 from app.analytics.api import router as analytics_router
 from app.clinical_ml.api import router as clinical_tools_router
+from app.clinical_ml.registry import router as registry_router
+from app.core.audit import audit_request_id
 from app.core.auth import (
     DEMO_USERS,
     SESSION_COOKIE,
@@ -18,8 +20,10 @@ from app.core.auth import (
     check_proxy,
     demo_enabled,
     issue_session,
+    production_enabled,
     require_role,
 )
+from app.core.staff import router as staff_router
 from app.db.database import check_revision
 from app.ingestion.api import router as imports_router
 from app.ingestion.service import ImportErrorResponse
@@ -55,10 +59,13 @@ async def correlate(request: Request, call_next):
         request.state.request_id = str(UUID(request.headers.get("X-Request-ID", "")))
     except ValueError:
         request.state.request_id = str(uuid4())
+    token = audit_request_id.set(request.state.request_id)
     try:
         response = await call_next(request)
     except Exception:
         response = error(request, 500, "internal_error", "Внутренняя ошибка")
+    finally:
+        audit_request_id.reset(token)
     response.headers["X-Request-ID"] = request.state.request_id
     return response
 
@@ -97,7 +104,10 @@ def metrics():
 class StaffSession(BaseModel):
     role: str
     employee_id: str | None = None
+    employee_login: str | None = None
     local_demo: bool = False
+    password_change_required: bool = False
+    production: bool = False
 
 
 class DemoLogin(BaseModel):
@@ -106,7 +116,11 @@ class DemoLogin(BaseModel):
 
 @app.get("/api/v1/session", response_model=StaffSession, response_model_exclude_defaults=True)
 def session(request: Request, role: Role = Depends(require_role(Role.viewer))) -> StaffSession:
-    return StaffSession(role=role.name, employee_id=request.state.actor, local_demo=demo_enabled())
+    return StaffSession(
+        role=role.name, employee_id=request.state.actor, local_demo=demo_enabled(),
+        production=production_enabled(), employee_login=getattr(request.state, "employee_login", None),
+        password_change_required=getattr(request.state, "password_change_required", False),
+    )
 
 
 @app.post("/api/v1/session/demo-login", response_model=StaffSession)
@@ -156,3 +170,6 @@ app.include_router(analytics_router)
 app.include_router(clinical_tools_router)
 app.include_router(messaging_router, responses={409: {"model": Error}})
 app.include_router(invitations_router, responses={409: {"model": Error}})
+
+app.include_router(staff_router)
+app.include_router(registry_router)

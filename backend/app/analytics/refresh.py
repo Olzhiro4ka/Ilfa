@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import text
 
+from app.core.audit import record_action
 from app.jobs import JobStore, JobType, RetryJob, enqueue
 
 PROJECT = Path(__file__).resolve().parents[3] / "analytics" / "dbt"
@@ -155,6 +156,7 @@ async def refresh(connection, database, *, as_of_date=None, store=None, job=None
         async with database.begin() as cleanup:
             await cleanup.execute(text(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))
         raise
+    await record_action(connection, "system", "analytics.publish", version)
     return {"version": str(version)}
 
 

@@ -1,0 +1,13 @@
+services:
+  frontend:
+    ports: !reset []
+  https:
+    image: caddy:2.11-alpine
+    ports:
+      - "443:443"
+    volumes:
+      - ${ILFA_APP_TLS_CONFIG:?required}:/etc/caddy/Caddyfile:ro
+      - ${ILFA_APP_TLS_DIRECTORY:?required}:/tls:ro
+    depends_on:
+      frontend: {condition: service_healthy}
+    restart: unless-stopped

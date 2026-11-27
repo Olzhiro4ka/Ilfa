@@ -7,7 +7,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.audit import record_action
-from app.core.auth import demo_enabled
+from app.core.auth import demo_enabled, production_enabled
 from app.jobs import JobType, enqueue
 from app.messaging.provider import Provider
 
@@ -174,6 +174,11 @@ async def refresh_locked(connection, patient, today):
     draft, fingerprint = canonical(snapshot(patient, candidates, facts, blocked, consent_version))
     if pending and pending["fingerprint"] == fingerprint:
         return
+    if production_enabled() and await connection.scalar(text("""
+        SELECT EXISTS (SELECT 1 FROM invitation_reviews
+          WHERE patient_id = :id AND status = 'approved' AND fingerprint = :fingerprint)
+    """), {"id": patient_id, "fingerprint": fingerprint}):
+        return
     invitation_id = pending["id"] if pending else uuid4()
     await connection.execute(text("""
         INSERT INTO invitation_reviews (id, patient_id, status, draft, fingerprint, stop_reason)
@@ -186,6 +191,8 @@ async def refresh_locked(connection, patient, today):
         "fingerprint": fingerprint, "blocked": blocked,
     })
     await add_history(connection, invitation_id, "pending", blocked or (rules.CHANGED if pending else None))
+    if pending is None and production_enabled():
+        await record_action(connection, "system", "invitation.create", invitation_id)
 
 
 async def refresh_calendar(connection: AsyncConnection, *, today: date | None = None) -> int:
@@ -251,6 +258,14 @@ async def approve(connection: AsyncConnection, invitation_id: UUID, revision: in
         return "conflict"
     if record["stop_reason"] is not None:
         return "blocked"
+    if production_enabled():
+        await connection.execute(text("""
+            UPDATE invitation_reviews SET status = 'approved', approved_by = :actor,
+                updated_at = clock_timestamp() WHERE id = :id
+        """), {"id": invitation_id, "actor": actor})
+        await add_history(connection, invitation_id, "approved", "channel_unconfigured")
+        await record_action(connection, actor, "invitation.approve", invitation_id)
+        return "approved"
     message_id = uuid4()
     job_id = await enqueue(connection, JobType.MESSAGE_SEND, {"message_id": str(message_id)})
     await connection.execute(text("""

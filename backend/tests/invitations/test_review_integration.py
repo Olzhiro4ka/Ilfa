@@ -229,3 +229,77 @@ def test_review_conflict_replay_and_worker_revalidation(stand):
             assert await connection.scalar(text("SELECT count(*) FROM demo_submissions")) == 1
 
     asyncio.run(assert_once())
+
+
+def test_production_approval_without_delivery(stand, monkeypatch, tmp_path):
+    from app.core import staff
+
+    # Use the fixture's isolated search path for both the domain and staff transactions.
+    monkeypatch.setattr(staff, "engine", lambda: stand.execution_options())
+    temporary = tmp_path / "admin-password"
+    monkeypatch.setattr(staff, "temporary_file", temporary)
+    monkeypatch.setenv("ILFA_PRODUCTION", "1")
+    monkeypatch.setenv("ILFA_MODEL_STORE", str(tmp_path))
+
+    async def initialize():
+        await asyncio.gather(staff.bootstrap(), staff.bootstrap())
+        async with stand.begin() as conn:
+            assert await conn.scalar(text("SELECT count(*) FROM staff_accounts")) == 1
+            patient = await add_patient(conn, 210)
+            await refresh_patient(conn, patient)
+            assert await conn.scalar(text("SELECT count(*) FROM invitation_reviews")) == 1
+
+    asyncio.run(initialize())
+    assert temporary.stat().st_mode & 0o777 == 0o600
+
+    headers = {"Authorization": "Bearer " + "x" * 32, "Origin": "http://testserver"}
+    admin = TestClient(app, headers=headers)
+    operator = TestClient(app, headers=headers)
+    viewer = TestClient(app, headers=headers)
+    api = "/api/v1"
+
+    def sign_in(client, login, password):
+        return client.post(f"{api}/session/login", json={"login": login, "password": password})
+
+    def permanent(client, login, password):
+        assert sign_in(client, login, password).status_code == 200
+        assert client.get(f"{api}/staff").status_code == 403
+        assert client.post(f"{api}/session/password", json={
+            "current_password": password, "password": "Synthetic permanent password",
+        }).status_code == 200
+        assert sign_in(client, login, "Synthetic permanent password").status_code == 200
+
+    assert admin.post(f"{api}/session/demo-login", json={"employee_id": "local-operator"}).status_code == 404
+    permanent(admin, "admin", temporary.read_text().strip())
+    assert not temporary.exists()
+    for client, role in [(operator, "operator"), (viewer, "viewer")]:
+        created = admin.post(f"{api}/staff", json={"login": role, "role": role})
+        assert created.status_code == 201, created.text
+        permanent(client, role, created.json()["temporary_password"])
+
+    invites = operator.get(PATH)
+    assert invites.status_code == 200, invites.text
+    item = invites.json()["items"][0]
+    assert item["booking_status"] == "unknown"
+    assert viewer.get(PATH).status_code == 403
+    draft = operator.post(f"{PATH}/{item['id']}/approve", json={"revision": item["revision"]})
+    assert draft.status_code == 202, draft.text
+    assert draft.json()["status"] == "approved"
+    assert operator.post(f"{PATH}/{item['id']}/approve", json={"revision": item["revision"]}).status_code == 202
+
+    journal = admin.get(f"{api}/staff-audit", params={"action": "invitation.approve"})
+    assert journal.status_code == 200, journal.text
+    entry, = journal.json()
+    assert entry["login"] == "operator"
+    assert entry["request_id"]
+    assert viewer.get(f"{api}/staff-audit").status_code == 403
+    employee = entry["actor"]
+    assert admin.patch(f"{api}/staff/{employee}", json={"role": "operator", "blocked": True}).status_code == 200
+    assert operator.get(f"{api}/session").status_code == 401
+
+    async def states():
+        async with stand.connect() as conn:
+            assert await conn.scalar(text("SELECT count(*) FROM messages")) == 0
+            assert await conn.scalar(text("SELECT count(*) FROM job_outbox")) == 0
+
+    asyncio.run(states())

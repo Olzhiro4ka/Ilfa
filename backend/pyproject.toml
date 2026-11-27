@@ -13,6 +13,7 @@ dependencies = [
     "boto3>=1.44.9",
     "python-multipart>=0.0.34",
     "pyyaml>=6",
+    "argon2-cffi>=23.1,<26",
 ]
 
 [dependency-groups]

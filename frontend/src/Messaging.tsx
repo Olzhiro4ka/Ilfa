@@ -227,7 +227,7 @@ function Campaign({ id, canEdit, changed, showMessages }: { id: string; canEdit:
             )}
           </details>}
           {canEdit && data.status === 'draft' && preview && <>
-            <button disabled={busy} onClick={() => void action('demo-test')}>Проверить на тестовом получателе</button>
+            {data.is_demo && <button disabled={busy} onClick={() => void action('demo-test')}>Проверить на тестовом получателе</button>}
             {test && <p className="notice" role="status">Тестовый результат · {label(test.status)} · шаблон v{test.template.version}. Получатель синтетический.</p>}
           </>}
         </section>
@@ -242,7 +242,7 @@ function Campaign({ id, canEdit, changed, showMessages }: { id: string; canEdit:
         </> : <p>Рассчитайте аудиторию и проверьте сообщение перед подтверждением.</p>)}
         {data.status === 'approved' && <>
           <p>Аудитория и текст подтверждены.{preview && <> В списке на отправку · {number.format(preview.assignments.treatment ?? 0)}.</>} Пациенты не получат сообщения.</p>
-          <button className="primary" disabled={busy} onClick={() => void action('start')}>Запустить деморассылку</button>
+          {data.is_demo ? <button className="primary" disabled={busy} onClick={() => void action('start')}>Запустить деморассылку</button> : <p>Канал доставки не настроен.</p>}
         </>}
         {['approved', 'running'].includes(data.status) && <button disabled={busy}
           onClick={() => {

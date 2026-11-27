@@ -7,6 +7,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.analytics.refresh import snapshot_schema
+from app.core.auth import production_enabled
 from app.invitations.service import lock_patient, refresh_patient
 from app.jobs import Job, JobType
 from app.jobs.store import enqueue
@@ -36,8 +37,12 @@ async def campaign(connection: AsyncConnection, campaign_id: UUID, *, lock=False
     return records[0]
 
 
+def delivery():
+    return {"provider": "unconfigured", "is_demo": False} if production_enabled() else DEMO
+
+
 def describe(record: dict) -> dict:
-    return {**record, **DEMO, "scenario": SCENARIO}
+    return {**record, **delivery(), "scenario": SCENARIO}
 
 
 async def candidates(connection: AsyncConnection, record: dict) -> tuple[dict, list[dict]]:
@@ -54,6 +59,10 @@ async def candidates(connection: AsyncConnection, record: dict) -> tuple[dict, l
                    WHEN f.frequency <> 1 THEN 'NOT_EXACTLY_ONE_VISIT'
                    WHEN f.recency_days < :days THEN 'FIRST_VISIT_TOO_RECENT'
                    WHEN NOT coalesce(c.granted, false) THEN 'NO_CONSENT'
+                   WHEN :production AND NOT (
+                       SELECT count(*) = 1 AND coalesce(max(v.visit_date) = f.last_visit_date, false)
+                       FROM visits v WHERE v.patient_id = f.patient_id
+                   ) THEN 'NOT_EXACTLY_ONE_VISIT'
                    ELSE 'LAPSED_AFTER_FIRST_VISIT'
                END AS reason_code
         FROM {schema}.mart_patient_features f
@@ -61,7 +70,7 @@ async def candidates(connection: AsyncConnection, record: dict) -> tuple[dict, l
         LEFT JOIN messaging_consents c ON c.patient_id = f.patient_id
         ORDER BY f.patient_id
     """,
-        days=MIN_RECENCY_DAYS,
+        days=MIN_RECENCY_DAYS, production=production_enabled(),
     )
     qualified = sorted(
         (row for row in audience if row["reason_code"] == "LAPSED_AFTER_FIRST_VISIT"),
@@ -311,6 +320,8 @@ def messaging_handlers():
     provider: Provider = DemoProvider()
 
     async def handle(connection: AsyncConnection, job: Job) -> None:
+        if production_enabled():
+            return
         await send(connection, UUID(job.payload["message_id"]), provider, job_id=job.id)
 
     return {JobType.MESSAGE_SEND: handle}

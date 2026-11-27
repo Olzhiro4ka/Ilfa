@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from 'react'
+import { StaffAudit } from './Production'
 import { api, type Schema } from './api'
 import { announceSuccess, Content, Counts, Empty, label, Pages, pageSize, Panel, poll, Problem, Table, time, useResource } from './ui'
 
@@ -30,7 +31,7 @@ function FileReport({ id }: { id: string }) {
   </>}</Content></Panel>
 }
 
-function Batch({ id, canFinalize }: { id: string; canFinalize: boolean }) {
+function Batch({ id, canFinalize, canAudit }: { id: string; canFinalize: boolean; canAudit?: boolean }) {
   const [error, setError] = useState<unknown>()
   const [busy, setBusy] = useState(false)
   const load = useCallback((signal: AbortSignal) => api('/api/v1/imports/{import_id}', 'get', {
@@ -62,11 +63,12 @@ function Batch({ id, canFinalize }: { id: string; canFinalize: boolean }) {
         }}>Обработать принятые файлы</button>}
       </div>
     </>}</Content></Panel>
+    {canAudit && <StaffAudit key={id} entity={id}/>}
     {status.data && reportAvailable(status.data) && <><FileReport id={id}/><ImportReport id={id}/></>}
   </>
 }
 
-export function Imports({ canEdit }: { canEdit: boolean }) {
+export function Imports({ canEdit, canAudit }: { canEdit: boolean; canAudit?: boolean }) {
   const [files, setFiles] = useState<File[]>([])
   const [ignored, setIgnored] = useState(0)
   const [uploaded, setUploaded] = useState(0)
@@ -136,7 +138,7 @@ export function Imports({ canEdit }: { canEdit: boolean }) {
         <button className="primary" disabled={busy || !files.length}>{busy ? 'Отправка…' : id ? 'Продолжить импорт' : 'Загрузить и запустить импорт'}</button>
       </form>
     </Panel>}
-    {selected && <Batch key={`${selected}-${id}`} id={selected} canFinalize={canEdit && id !== selected}/>}
+    {selected && <Batch canAudit={canAudit} key={`${selected}-${id}`} id={selected} canFinalize={canEdit && id !== selected}/>}
     <Panel title="История импортов"><button onClick={history.refresh}>Обновить список</button>
       <Content value={history}>{data => <>
         {!data.items.length && <Empty>{canEdit ? 'Загрузите XLS, чтобы создать первую пачку.' : 'Импорты появятся после загрузки XLS сотрудником.'}</Empty>}

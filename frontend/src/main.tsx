@@ -5,6 +5,7 @@ import { Imports } from './Imports'
 import { InvitationDetail, InvitationQueue } from './Invitations'
 import { InvitationReviews } from './InvitationReviews'
 import { Campaigns, Messages } from './Messaging'
+import { ModelAdmin, PasswordForm, StaffAdmin, StaffAudit, StaffLogin } from './Production'
 import { Icon } from './Icons'
 import { demoEmployees, employeeName } from './staff'
 import { api, ApiError, type Schema } from './api'
@@ -18,6 +19,8 @@ const sections = {
   campaigns: 'Рассылки',
   messages: 'История отправок',
   help: 'Настройки и помощь',
+  staff: 'Сотрудники',
+  audit: 'Журнал действий',
 } as const
 type Section = keyof typeof sections
 const navigation = Object.keys(sections) as Section[]
@@ -41,9 +44,20 @@ function ThemeToggle({ dark, toggle }: { dark: boolean; toggle: () => void }) {
   </button>
 }
 
+const loadMode = (signal: AbortSignal) => api('/api/v1/session/mode', 'get', { signal })
+
 function Login({ changed, theme }: { changed: () => void; theme: React.ReactNode }) {
+  const mode = useResource(loadMode)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>()
+  if (mode.data?.mode !== 'demo') return <main className="login">
+    <div className="login-heading"><Brand/>{theme}</div>
+    <section className="panel login-form"><h1>Вход в кабинет</h1>
+      {mode.data?.mode === 'staff' && <StaffLogin changed={changed}/>}
+      {mode.data?.mode === 'external' && <p>Требуется вход через систему организации.</p>}
+      <Problem error={mode.error} retry={mode.refresh}/>
+    </section>
+  </main>
   return <main className="login"><div className="login-heading"><Brand/>{theme}</div><section className="panel login-form"><h1>Вход в кабинет</h1>
     <p>Выберите демонстрационную учётную запись.</p>
     <form onSubmit={async event => {
@@ -70,7 +84,7 @@ function Help({ session }: { session: Schema<'StaffSession'> }) {
     <Panel title="Первый рабочий цикл"><ol className="workflow">
       <li><a href="#imports">Загрузите данные</a> и дождитесь публикации среза.</li>
       <li><a href="#patients">Проверьте пациентов</a> и действующие согласия на связь.</li>
-      <li><a href="#campaigns">Подготовьте рассылку</a>, проверьте состав и отдельно запустите демо-доставку.</li>
+      <li><a href="#campaigns">Подготовьте рассылку</a>, проверьте состав{session.local_demo ? ' и отдельно запустите демо-доставку' : ' и утвердите черновик'}.</li>
       <li><a href="#messages">Проверьте результаты</a> в истории отправок.</li>
     </ol></Panel>
     <Panel title="Доступ и статусы">
@@ -94,6 +108,7 @@ function Workspace({ session, changed, theme }: { session: Schema<'StaffSession'
   const [busy, setBusy] = useState(false)
   const heading = useRef<HTMLHeadingElement>(null)
   const canEdit = session.role !== 'viewer'
+  const canAdmin = session.production && session.role === 'admin'
   useEffect(() => {
     function navigate() {
       const next = currentSection()
@@ -124,17 +139,17 @@ function Workspace({ session, changed, theme }: { session: Schema<'StaffSession'
       <a className="brand-link" href="#overview"><Brand/></a>
       <nav aria-label="Разделы кабинета" onClick={event => {
         if (!window.dispatchEvent(new Event('ilfa-signout', { cancelable: true }))) event.preventDefault()
-      }}>{navigation.map(key => <a key={key} href={`#${key}`} aria-current={section === key ? 'page' : undefined}>
-        <Icon name={key}/><span>{sections[key]}</span>
+      }}>{navigation.filter(key => canAdmin || (key !== 'staff' && key !== 'audit')).map(key => <a key={key} href={`#${key}`} aria-current={section === key ? 'page' : undefined}>
+        <Icon name={key === 'staff' || key === 'audit' ? 'help' : key}/><span>{sections[key]}</span>
       </a>)}</nav>
       <div className="account">
-        <span>{employeeName(session.employee_id)}</span>
-        {session.local_demo && <button className="link" disabled={busy} onClick={async () => {
+        <span>{session.employee_login ?? employeeName(session.employee_id)}</span>
+        {(session.local_demo || session.production) && <button className="link" disabled={busy} onClick={async () => {
           if (window.dispatchEvent(new Event('ilfa-signout', { cancelable: true }))) {
             setBusy(true)
             setError(undefined)
             try {
-              await api('/api/v1/session/demo-logout', 'post', {})
+              await api(session.production ? '/api/v1/session/logout' : '/api/v1/session/demo-logout', 'post', {})
               changed()
             } catch (failure) { setError(failure) } finally { setBusy(false) }
           }
@@ -149,11 +164,11 @@ function Workspace({ session, changed, theme }: { session: Schema<'StaffSession'
       {section === 'overview' && (campaignInvitations
         ? <>
           <p><a href="#overview">К обзору</a></p>
-          <InvitationReviews canEdit={canEdit}/>
+          <InvitationReviews canEdit={canEdit} production={session.production}/>
         </>
         : invitationId
         ? canEdit
-          ? <InvitationDetail key={invitationId} id={invitationId} archive={invitationArchive}/>
+          ? <InvitationDetail key={invitationId} id={invitationId} archive={invitationArchive} production={session.production}/>
           : <Panel title="Доступ к приглашениям">
             <p>Проверка приглашений доступна сотрудникам с правом отправки.</p>
             <a href="#overview">К обзору</a>
@@ -163,14 +178,21 @@ function Workspace({ session, changed, theme }: { session: Schema<'StaffSession'
           {canEdit && <p><a href="#overview?invitations=a05">Индивидуальные приглашения A05</a></p>}
           <Overview employeeId={session.employee_id} canEdit={canEdit}/>
         </>)}
-      {section === 'imports' && <Imports canEdit={canEdit}/>}
+      {section === 'imports' && <Imports canEdit={canEdit} canAudit={canAdmin}/>}
       {section === 'patients' && (canEdit ? <Patients key={patient} initialPatient={patient} canEdit/> : <Panel title="Доступ к карточкам">
         <p>Карточки и поиск по пациентам доступны сотрудникам. На обзоре доступны сводные данные о сегментах.</p>
         <a href="#overview">Перейти к обзору</a>
       </Panel>)}
       {section === 'campaigns' && <Campaigns canEdit={canEdit} showMessages={selectCampaign}/>}
       {section === 'messages' && <Messages id={campaign} messageId={message} select={selectCampaign} canEdit={canEdit}/>}
-      {section === 'help' && <Help session={session}/>}
+      {section === 'staff' && canAdmin && <><StaffAdmin/><ModelAdmin/></>}
+      {section === 'audit' && canAdmin && <StaffAudit/>}
+      {section === 'help' && <>
+        {session.production && <Panel title="Смена пароля"><PasswordForm changed={changed}/></Panel>}
+        <Help session={session}/>
+      </>}
+      {session.production && (section === 'campaigns' || section === 'messages') &&
+        <p role="status">Канал доставки не настроен.</p>}
       <Toast/>
     </main>
   </div>
@@ -199,6 +221,12 @@ function App() {
 
 function SessionGate({ changed, theme }: { changed: () => void; theme: React.ReactNode }) {
   const session = useResource(loadSession)
+  if (session.data?.password_change_required) return <main className="login">
+    <div className="login-heading"><Brand/>{theme}</div>
+    <section className="panel login-form"><h1>Задайте постоянный пароль</h1>
+      <PasswordForm changed={changed} temporary/>
+    </section>
+  </main>
   if (session.data) return <Workspace session={session.data} changed={changed} theme={theme}/>
   if (session.error instanceof ApiError && session.error.status === 401) return <Login changed={changed} theme={theme}/>
   return <main className="login"><Brand/>{session.loading && <p role="status">Проверяем подключение…</p>}

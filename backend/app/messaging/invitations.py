@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.analytics.refresh import snapshot_schema
 from app.core.audit import record_action
+from app.core.auth import production_enabled
 
 from . import service
 from .blocks import OCCASION, invitation
@@ -148,6 +149,15 @@ async def approve_and_send(
     if queued is not None:
         return queued
 
+    if production_enabled():
+        existing = await service.rows(connection, f"""
+            SELECT c.id FROM visits v JOIN campaigns c ON c.id = {CAMPAIGN_ID_SQL}
+            WHERE v.patient_id = :patient AND c.template->>'invitation_review_token' = :token
+              AND c.approved_at IS NOT NULL AND c.created_by = :actor
+        """, patient=patient_id, token=review_token, actor=actor)
+        if existing:
+            return {"campaign_id": existing[0]["id"], "status": "channel_unconfigured", "is_demo": False}
+
     snapshot = await published(connection, lock=True)
     recipients = (
         await service.rows(
@@ -183,6 +193,10 @@ async def approve_and_send(
     template["invitation_review_token"] = review_token
     audience = [{"patient_id": patient_id, "assignment": "treatment", "reason_code": OCCASION}]
     approved = await service.approve_frozen(connection, records[0], actor, snapshot, audience, template)
+    if production_enabled():
+        await record_action(connection, actor, "invitation.create", campaign_id)
+        await record_action(connection, actor, "invitation.approve", campaign_id)
+        return {"campaign_id": campaign_id, "status": "channel_unconfigured", "is_demo": False}
     await service.start(connection, approved)
     await record_action(connection, actor, "invitation.approve_and_send", campaign_id)
     return await queued_result(connection, patient_id, review_token)

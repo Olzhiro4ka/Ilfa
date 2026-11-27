@@ -15,7 +15,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.audit import record_action
-from app.core.auth import Role, demo_enabled, require_role
+from app.core.auth import Role, demo_enabled, production_enabled, require_role
 from app.core.contracts import Page
 from app.db.database import engine
 from app.invitations.service import refresh_patient
@@ -155,10 +155,10 @@ class InvitationReview(BaseModel):
 
 class InvitationQueued(BaseModel):
     campaign_id: UUID
-    message_id: UUID
-    status: Literal["queued"]
-    provider: Literal["demo"]
-    is_demo: Literal[True]
+    message_id: UUID | None = None
+    status: Literal["queued", "channel_unconfigured"]
+    provider: Literal["demo"] | None = None
+    is_demo: bool
 
 
 class ConsentView(DemoView):
@@ -226,6 +226,8 @@ def operator_identity(request: Request) -> str:
 
 
 def authorize_provider(authorization: Annotated[str, Header()] = "") -> None:
+    if production_enabled():
+        raise HTTPException(404, "Демо-провайдер отключён")
     secret = os.environ.get("ILFA_DEMO_PROVIDER_TOKEN", "")
     if len(secret) < 32 or not compare_digest(authorization.encode(), f"Bearer {secret}".encode()):
         raise HTTPException(401, "Недопустимый токен демо-провайдера")
@@ -296,11 +298,13 @@ async def update_draft(campaign_id: UUID, body: DraftUpdate, request: Request, c
 
 @router.post("/campaigns/{campaign_id}/demo-test", dependencies=[operator], response_model=DemoTest)
 async def demo_test(campaign_id: UUID, connection: Conn):
+    if production_enabled():
+        raise HTTPException(404, "Демо-провайдер отключён")
     record = await service.campaign(connection, campaign_id)
     template = record["template"] or service.invitation_template()
     # A fixed synthetic key drives the provider's acceptance path. No patient is addressed.
     events = DemoProvider().initial_events(UUID(int=5), datetime.now(UTC))
-    return {**service.DEMO, "status": events[0].status, "template": template}
+    return {**service.delivery(), "status": events[0].status, "template": template}
 
 
 @router.get("/campaigns", dependencies=[viewer], response_model=list[CampaignView])
@@ -357,7 +361,7 @@ async def preview(campaign_id: UUID, connection: Conn, response: Response):
             "blocks": selected["blocks"] if selected else None,
         })
     return {
-        **service.DEMO,
+        **service.delivery(),
         **snapshot,
         "template": template,
         "examples": examples,
@@ -374,7 +378,7 @@ async def preview(campaign_id: UUID, connection: Conn, response: Response):
 async def approve(campaign_id: UUID, request: Request, connection: Conn, body: ApproveRequest | None = None):
     actor = operator_identity(request)
     record = await service.campaign(connection, campaign_id, lock=True)
-    if body is None and demo_enabled() and record["approved_at"] is None:
+    if body is None and (production_enabled() or demo_enabled()) and record["approved_at"] is None:
         raise HTTPException(422, "Сначала проверьте состав аудитории и шаблон")
     approved = await service.approve(connection, record, actor, body.review_token if body else None)
     if record["approved_at"] is None:
@@ -384,6 +388,8 @@ async def approve(campaign_id: UUID, request: Request, connection: Conn, body: A
 
 @router.post("/campaigns/{campaign_id}/start", dependencies=[operator], response_model=CampaignView)
 async def start(campaign_id: UUID, request: Request, connection: Conn):
+    if production_enabled():
+        raise HTTPException(409, "Канал доставки не настроен")
     record = await service.campaign(connection, campaign_id, lock=True)
     if record["started_at"] is not None:
         return service.describe(record)
@@ -432,7 +438,7 @@ async def set_consent(patient_id: UUID, body: ConsentChange, request: Request, c
     )
     current = previous.mappings().one_or_none()
     if current is not None and current["granted"] == body.granted:
-        return {**service.DEMO, "granted": body.granted}
+        return {**service.delivery(), "granted": body.granted}
     updated_at = current["updated_at"] if current is not None else None
     if "expected_updated_at" in body.model_fields_set and updated_at != body.expected_updated_at:
         raise HTTPException(409, "Согласие изменилось. Проверьте текущую запись")
@@ -447,7 +453,7 @@ async def set_consent(patient_id: UUID, body: ConsentChange, request: Request, c
     )
     await record_action(connection, actor, "consent.grant" if body.granted else "consent.revoke", patient_id)
     await refresh_patient(connection, patient_id)
-    return {**service.DEMO, "granted": body.granted}
+    return {**service.delivery(), "granted": body.granted}
 
 
 @router.get(
@@ -469,7 +475,7 @@ async def messages(
         **parameters, limit=limit, offset=offset,
     )
     total = await connection.scalar(text(f"SELECT count(*) FROM messages WHERE {criteria}"), parameters)
-    return {**service.DEMO, "items": records, "total": total}
+    return {**service.delivery(), "items": records, "total": total}
 
 
 @router.get("/messages/{message_id}/events", dependencies=[operator], response_model=EventHistory)
@@ -488,7 +494,7 @@ async def events(message_id: UUID, connection: Conn, limit: PageSize = 50, offse
         limit=limit,
         offset=offset,
     )
-    return {**service.DEMO, "items": items}
+    return {**service.delivery(), "items": items}
 
 
 @router.post(
@@ -497,13 +503,15 @@ async def events(message_id: UUID, connection: Conn, limit: PageSize = 50, offse
     response_model=CallbackResult,
 )
 async def callback(event: ProviderEvent, connection: Conn):
-    return {**service.DEMO, "applied": await service.record_event(connection, event)}
+    return {**service.delivery(), "applied": await service.record_event(connection, event)}
 
 
 @router.post(
     "/messages/{message_id}/demo-confirm", dependencies=[operator], response_model=CallbackResult
 )
 async def confirm(message_id: UUID, connection: Conn):
+    if production_enabled():
+        raise HTTPException(404, "Демо-провайдер отключён")
     submitted = await connection.scalar(
         text("""
         SELECT submitted_at FROM demo_submissions WHERE message_id = :id
@@ -515,7 +523,7 @@ async def confirm(message_id: UUID, connection: Conn):
     applied = False
     for event in DemoProvider().confirmation(message_id, submitted):
         applied |= await service.record_event(connection, event)
-    return {**service.DEMO, "applied": applied}
+    return {**service.delivery(), "applied": applied}
 
 
 @router.get(

@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import text
 
+from app.core.audit import record_action
 from app.invitations.service import refresh_patient
 from app.jobs import JobType, RetryJob
 
@@ -260,7 +261,7 @@ class ImportWorker:
                     {"id": batch},
                 )
                 await finish_batch(connection, batch)
-            await connection.execute(
+            transitions = await connection.execute(
                 text("""
                 UPDATE imports b SET
                     analytics_state = CASE j.status WHEN 'succeeded' THEN 'ready'
@@ -273,8 +274,15 @@ class ImportWorker:
                         ) THEN 'completed_with_errors' ELSE 'completed' END
                         ELSE b.status END
                 FROM jobs j WHERE j.id = b.analytics_job_id AND b.status = 'data_saved'
+                RETURNING b.id, b.analytics_state
             """)
             )
+            for batch, state in transitions:
+                if state in ("ready", "failed"):
+                    await record_action(
+                        connection, "system", "analytics.complete", batch,
+                        result="success" if state == "ready" else "failed",
+                    )
 
 
 def import_handlers(service):

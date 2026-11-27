@@ -10,7 +10,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.analytics.api import Connection, published_snapshot, rows
 from app.analytics.refresh import snapshot_schema
-from app.core.auth import Role, require_role
+from app.core.auth import Role, production_enabled, require_role
 from app.messaging.blocks import invitation
 from app.messaging.service import MIN_RECENCY_DAYS
 
@@ -46,8 +46,9 @@ def load_model(path, signature):
     return joblib.load(path)
 
 
-def predict(history, cutoff):
-    location = os.environ.get("ILFA_VISIT_MODEL")
+def predict(history, cutoff, location=None):
+    if location is None and not production_enabled():
+        location = os.environ.get("ILFA_VISIT_MODEL")
     if not location or not history:
         return None
     path = Path(location)
@@ -111,7 +112,18 @@ async def patient_tools(
     if not people:
         raise HTTPException(404, "Пациент отсутствует в опубликованном срезе")
     history = []
-    if os.environ.get("ILFA_VISIT_MODEL"):
+    location = None
+    if production_enabled():
+        from .model_store import managed_file, managed_root
+        from .registry import active_version
+
+        version = await active_version(connection)
+        if version:
+            try:
+                location = managed_file(managed_root(), version, "model.joblib")
+            except FileNotFoundError:
+                pass
+    if location or (not production_enabled() and os.environ.get("ILFA_VISIT_MODEL")):
         visits = await rows(
             connection,
             f"""
@@ -127,6 +139,6 @@ async def patient_tools(
             cutoff=snapshot.as_of_date,
         )
         history = [[item["visit_date"].isoformat(), item["revenue"]] for item in visits]
-    prediction = await run_in_threadpool(predict, history, snapshot.as_of_date)
+    prediction = await run_in_threadpool(predict, history, snapshot.as_of_date, location)
     draft, reason = draft_for(people[0])
     return PatientTools(prediction=prediction, draft=draft, draft_reason=reason)

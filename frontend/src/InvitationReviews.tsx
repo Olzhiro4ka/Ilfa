@@ -14,14 +14,14 @@ const reviewErrors: Record<string, string> = {
 }
 const patientLink = (id: string) => `#patients?patient=${encodeURIComponent(id)}`
 
-export function InvitationReviews({ canEdit }: { canEdit: boolean }) {
+export function InvitationReviews({ canEdit, production }: { canEdit: boolean; production?: boolean }) {
   return <section className="review-desk" aria-labelledby="invitation-heading">
     <h2 id="invitation-heading" tabIndex={-1}>Приглашения к проверке</h2>
-    {canEdit ? <ReviewQueue/> : <Empty>Очередь и отправка доступны сотрудникам клиники.</Empty>}
+    {canEdit ? <ReviewQueue production={production}/> : <Empty>Очередь и отправка доступны сотрудникам клиники.</Empty>}
   </section>
 }
 
-function ReviewQueue() {
+function ReviewQueue({ production }: { production?: boolean }) {
   const [offset, setOffset] = useState(0)
   const [selection, setSelection] = useState('')
   const [busy, setBusy] = useState(false)
@@ -38,7 +38,8 @@ function ReviewQueue() {
   }
   return <>
     <div className="review-receipt" role="status">
-      {sent && <p>Приглашение передано в демо-очередь. <a href={`#messages?campaign=${encodeURIComponent(sent.campaign_id)}&message=${encodeURIComponent(sent.message_id)}`}>Открыть в журнале</a></p>}
+      {sent?.status === 'channel_unconfigured' && <p>Приглашение утверждено. Канал доставки не настроен.</p>}
+      {sent?.message_id && <p>Приглашение передано в демо-очередь. <a href={`#messages?campaign=${encodeURIComponent(sent.campaign_id)}&message=${encodeURIComponent(sent.message_id)}`}>Открыть в журнале</a></p>}
     </div>
     <Content value={queue}>{data => <>
       <div className="review-overview">
@@ -58,7 +59,7 @@ function ReviewQueue() {
             setOffset(next)
           }}/>
         </div>
-        {selected && <ReviewDetail key={selected.patient_id} item={selected} heading={heading}
+        {selected && <ReviewDetail key={selected.patient_id} item={selected} heading={heading} production={production}
           canSubmit={!queue.error} busy={busy} setBusy={setBusy} refresh={queue.refresh} back={() => {
             setSelection('')
             document.getElementById('invitation-heading')?.focus()
@@ -74,9 +75,10 @@ function ReviewQueue() {
   </>
 }
 
-function ReviewDetail({ item, heading, canSubmit, busy, setBusy, refresh, back, complete }: {
+function ReviewDetail({ item, heading, canSubmit, busy, setBusy, refresh, back, complete, production }: {
   item: Schema<'InvitationReview'>
   heading: React.Ref<HTMLHeadingElement>
+  production?: boolean
   canSubmit: boolean
   busy: boolean
   setBusy: (value: boolean) => void
@@ -135,7 +137,7 @@ function ReviewDetail({ item, heading, canSubmit, busy, setBusy, refresh, back, 
     {failureCopy ? <div className="problem" role="alert">{failureCopy}</div> : <Problem error={failure}/>}
     <div className="review-actions">
       <button type="button" className="primary" disabled={!token || blocked || busy || needsReview || !canSubmit} onClick={() => void approve()}>
-        {busy ? 'Передаём в очередь…' : 'Утвердить и отправить'}
+        {busy ? (production ? 'Утверждение…' : 'Передаём в очередь…') : production ? 'Утвердить' : 'Утвердить и отправить'}
       </button>
       {needsReview && <button type="button" onClick={() => { setFailure(undefined); refresh() }}>Обновить очередь</button>}
     </div>
