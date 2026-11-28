@@ -16,9 +16,12 @@ serve:
 openapi:
 	$(UV) python -m app.core.openapi
 
-.PHONY: demo demo-status demo-stop demo-check demo-reset
+.PHONY: demo demo-toggle demo-status demo-stop demo-check demo-reset
 demo:
 	python3 scripts/demo/local.py start
+demo-toggle:
+	python3 scripts/demo/local.py toggle
+
 demo-status:
 	python3 scripts/demo/local.py status
 demo-stop:
