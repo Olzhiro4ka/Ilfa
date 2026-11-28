@@ -2,6 +2,7 @@ import asyncio
 import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from threading import Barrier, Event
 from uuid import uuid4
 
 import pytest
@@ -229,3 +230,123 @@ def test_review_conflict_replay_and_worker_revalidation(stand):
             assert await connection.scalar(text("SELECT count(*) FROM demo_submissions")) == 1
 
     asyncio.run(assert_once())
+
+
+def test_production_approval_without_delivery(stand, monkeypatch, tmp_path):
+    from app.core import staff
+
+    # Use the fixture's isolated search path for both the domain and staff transactions.
+    monkeypatch.setattr(staff, "engine", lambda: stand.execution_options())
+    temporary = tmp_path / "admin-password"
+    monkeypatch.setattr(staff, "temporary_file", temporary)
+    monkeypatch.setenv("ILFA_PRODUCTION", "1")
+    monkeypatch.setenv("ILFA_MODEL_STORE", str(tmp_path))
+
+    async def initialize():
+        await asyncio.gather(staff.bootstrap(), staff.bootstrap())
+        async with stand.begin() as conn:
+            assert await conn.scalar(text("SELECT count(*) FROM staff_accounts")) == 1
+            patient = await add_patient(conn, 210)
+            await refresh_patient(conn, patient)
+            assert await conn.scalar(text("SELECT count(*) FROM invitation_reviews")) == 1
+
+    asyncio.run(initialize())
+    assert temporary.stat().st_mode & 0o777 == 0o600
+
+    headers = {"Authorization": "Bearer " + "x" * 32, "Origin": "http://testserver"}
+    admin = TestClient(app, headers=headers)
+    operator = TestClient(app, headers=headers)
+    viewer = TestClient(app, headers=headers)
+    api = "/api/v1"
+
+    def sign_in(client, login, password):
+        return client.post(f"{api}/session/login", json={"login": login, "password": password})
+
+    def permanent(client, login, password):
+        assert sign_in(client, login, password).status_code == 200
+        assert client.get(f"{api}/staff").status_code == 403
+        assert client.post(f"{api}/session/password", json={
+            "current_password": password, "password": "Synthetic permanent password",
+        }).status_code == 200
+        assert sign_in(client, login, "Synthetic permanent password").status_code == 200
+
+    assert admin.post(f"{api}/session/demo-login", json={"employee_id": "local-operator"}).status_code == 404
+    permanent(admin, "admin", temporary.read_text().strip())
+    assert not temporary.exists()
+    admin_id = admin.get(f"{api}/session").json()["employee_id"]
+    assert admin.patch(f"{api}/staff/{admin_id}", json={"role": "viewer", "blocked": False}).status_code == 409
+    for client, role in [(operator, "operator"), (viewer, "viewer")]:
+        created = admin.post(f"{api}/staff", json={"login": role, "role": role})
+        assert created.status_code == 201, created.text
+        permanent(client, role, created.json()["temporary_password"])
+
+    async def throttle():
+        async with stand.begin() as conn:
+            await conn.execute(text("""
+                INSERT INTO staff_login_attempts (login_hash)
+                SELECT :login FROM generate_series(1, 15)
+            """), {"login": staff.token_hash("unknown-login")})
+
+    asyncio.run(throttle())
+    assert sign_in(TestClient(app, headers=headers), "unknown-login", "wrong").status_code == 429
+    assert sign_in(TestClient(app, headers=headers), "viewer", "Synthetic permanent password").status_code == 200
+
+    ready, resume = Barrier(3), Event()
+    verify_password = staff.verified
+
+    async def paused_verification(encoded, password):
+        await asyncio.to_thread(ready.wait, 5)
+        assert await asyncio.to_thread(resume.wait, 5)
+        return await verify_password(encoded, password)
+
+    with monkeypatch.context() as patch, ThreadPoolExecutor(max_workers=2) as pool:
+        patch.setattr(staff, "verified", paused_verification)
+        requests = [
+            pool.submit(sign_in, TestClient(app, headers=headers), f"unknown-{index}", "wrong")
+            for index in range(2)
+        ]
+        try:
+            ready.wait(5)
+            assert sign_in(TestClient(app, headers=headers), "third", "wrong").status_code == 429
+            result = admin.patch(f"{api}/staff/{admin_id}", json={"role": "viewer", "blocked": False})
+            assert result.status_code == 409
+        finally:
+            resume.set()
+        assert [pending.result(5).status_code for pending in requests] == [401, 401]
+
+    invites = operator.get(PATH)
+    assert invites.status_code == 200, invites.text
+    item = invites.json()["items"][0]
+    assert item["booking_status"] == "unknown"
+    assert viewer.get(PATH).status_code == 403
+    draft = operator.post(f"{PATH}/{item['id']}/approve", json={"revision": item["revision"]})
+    assert draft.status_code == 202, draft.text
+    assert draft.json()["status"] == "approved"
+    assert operator.post(f"{PATH}/{item['id']}/approve", json={"revision": item["revision"]}).status_code == 202
+
+    journal = admin.get(f"{api}/staff-audit", params={"action": "invitation.approve"})
+    assert journal.status_code == 200, journal.text
+    entry, = journal.json()
+    assert entry["login"] == "operator"
+    assert entry["request_id"]
+    assert viewer.get(f"{api}/staff-audit").status_code == 403
+    employee = entry["actor"]
+    assert admin.patch(f"{api}/staff/{employee}", json={"role": "operator", "blocked": True}).status_code == 200
+    assert operator.get(f"{api}/session").status_code == 401
+
+    async def states():
+        async with stand.begin() as conn:
+            stale = uuid4()
+            patient = await conn.scalar(text("""
+                INSERT INTO invitation_reviews (id, patient_id, status, draft, fingerprint)
+                SELECT :stale, patient_id, 'pending', draft, 'stale'
+                FROM invitation_reviews WHERE id = :id RETURNING patient_id
+            """), {"stale": stale, "id": item["id"]})
+            await refresh_patient(conn, patient)
+            assert await conn.scalar(text("""
+                SELECT status FROM invitation_reviews WHERE id = :stale
+            """), {"stale": stale}) == "stopped"
+            assert await conn.scalar(text("SELECT count(*) FROM messages")) == 0
+            assert await conn.scalar(text("SELECT count(*) FROM job_outbox")) == 0
+
+    asyncio.run(states())

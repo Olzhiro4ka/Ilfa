@@ -2,7 +2,7 @@ UV = cd backend && uv run --locked
 .PHONY: check test smoke migrate serve openapi
 check:
 	$(UV) ruff check .
-	$(UV) ruff check ../scripts/demo ../infra/bootstrap/compose-smoke.py
+	$(UV) ruff check ../scripts/demo ../scripts/app ../infra/bootstrap/compose-smoke.py
 	$(UV) python -m app.core.openapi --check
 	$(UV) python -c 'from app.db.database import migration_head; assert migration_head()'
 test:
@@ -49,3 +49,19 @@ ml-pilots-test:
 .PHONY: demo-seed-invitations
 demo-seed-invitations:
 	python3 scripts/demo/local.py seed-invitations
+
+.PHONY: app-start app-stop app-status app-toggle
+app-start app-stop app-status app-toggle:
+	sh scripts/app/local.sh $(@:app-%=%)
+
+.PHONY: app-backup app-restore app-recover-admin
+app-backup:
+	sh scripts/app/local.sh backup "$(DEST)"
+app-restore:
+	sh scripts/app/local.sh restore "$(SOURCE)"
+app-recover-admin:
+	sh scripts/app/local.sh recover-admin
+
+.PHONY: app-check
+app-check:
+	python3 scripts/app/smoke.py

@@ -24,7 +24,7 @@ router = APIRouter(
     dependencies=[Depends(require_role(Role.operator)), Depends(no_store)],
 )
 Conn = Annotated[AsyncConnection, Depends(database, scope="function")]
-InvitationStatus = Literal["pending", "queued", "accepted", "delivered", "failed", "unknown", "stopped"]
+InvitationStatus = Literal["pending", "approved", "queued", "accepted", "delivered", "failed", "unknown", "stopped"]
 
 
 class InvitationReason(BaseModel):

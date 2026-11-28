@@ -42,3 +42,5 @@ GitHub Wiki, отдельный сайт и платная подписка дл
 
 [README](../../README.md) ·
 [Контракт](../contracts/domain.md) · [OpenAPI](../contracts/openapi.json)
+
+- [Рабочий кабинет A11](Production.md)

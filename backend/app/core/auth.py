@@ -18,8 +18,12 @@ SESSION_COOKIE = "ilfa_session"
 SESSION_SECONDS = 8 * 60 * 60
 
 
+def production_enabled() -> bool:
+    return os.environ.get("ILFA_PRODUCTION") == "1"
+
+
 def demo_enabled() -> bool:
-    return os.environ.get("ILFA_LOCAL_SESSIONS") == "1"
+    return not production_enabled() and os.environ.get("ILFA_LOCAL_SESSIONS") == "1"
 
 
 def check_proxy(request: Request) -> None:
@@ -58,9 +62,19 @@ def demo_identity(request: Request) -> str:
 
 
 def require_role(minimum: Role):
-    def authorize(request: Request) -> Role:
+    async def authorize(request: Request) -> Role:
         check_proxy(request)
-        if demo_enabled():
+        if production_enabled():
+            from app.core.staff import identity
+
+            account = await identity(request)
+            actor = str(account["id"])
+            role = Role[account["role"]]
+            request.state.employee_login = account["login"]
+            request.state.password_change_required = account["temporary"]
+            if account["temporary"] and request.url.path != "/api/v1/session":
+                raise HTTPException(403, "Смените временный пароль")
+        elif demo_enabled():
             actor = demo_identity(request)
             role = DEMO_USERS[actor]
         else:

@@ -10,6 +10,7 @@ const queuePageSize = 10
 const statuses = {
   pending: 'На проверке',
   queued: 'В очереди отправки',
+  approved: 'Утверждено. Канал доставки не настроен',
   accepted: 'Принято провайдером',
   delivered: 'Доставлено',
   failed: 'Ошибка отправки',
@@ -66,12 +67,12 @@ function pollDelivery(task: Invitation) {
   return task.status === 'queued' || task.status === 'accepted' || task.status === 'unknown'
 }
 
-export function InvitationDetail(props: { id: string; archive: boolean }) {
+export function InvitationDetail(props: { id: string; archive: boolean; production?: boolean }) {
   const [attempt, setAttempt] = useState(0)
   return <InvitationReview key={attempt} {...props} reload={() => setAttempt(value => value + 1)}/>
 }
 
-function InvitationReview({ id, archive, reload }: { id: string; archive: boolean; reload: () => void }) {
+function InvitationReview({ id, archive, reload, production }: { id: string; archive: boolean; reload: () => void; production?: boolean }) {
   const [failure, setFailure] = useState<unknown>()
   const [busy, setBusy] = useState(false)
   const [approved, setApproved] = useState<Invitation>()
@@ -93,7 +94,7 @@ function InvitationReview({ id, archive, reload }: { id: string; archive: boolea
       setApproved(result)
       title.current?.focus()
       value.refresh()
-      announceSuccess('Приглашение утверждено. Задача поставлена в очередь демо-отправки.')
+      announceSuccess(production ? 'Приглашение утверждено. Канал доставки не настроен.' : 'Приглашение утверждено. Задача поставлена в очередь демо-отправки.')
     } catch (error) {
       setFailure(error)
     } finally {
@@ -147,7 +148,7 @@ function InvitationReview({ id, archive, reload }: { id: string; archive: boolea
               ? <button onClick={reload}>Загрузить актуальный черновик</button>
               : task.status === 'pending' && task.can_approve && <button className="primary invitation-approve"
                 disabled={busy || value.loading || !!value.error} onClick={() => void approve(task)}>
-                {busy ? 'Утверждение…' : 'Утвердить и отправить'}
+                {busy ? 'Утверждение…' : production ? 'Утвердить' : 'Утвердить и отправить'}
               </button>}
           </div>
         </div>
@@ -155,7 +156,7 @@ function InvitationReview({ id, archive, reload }: { id: string; archive: boolea
           <summary>Отдельно · прогноз CatBoost</summary>
           <ClinicalTools id={task.patient.id} showDraft={false}/>
         </details>
-        <h3>История задачи и демо-доставки</h3>
+        <h3>{production ? 'История задачи' : 'История задачи и демо-доставки'}</h3>
         {task.history.length
           ? <ol className="invitation-list" role="list">{task.history.map((event, index) => <li key={`${event.status}/${event.occurred_at}/${index}`}>
             <div><strong>{statuses[event.status]}</strong>{event.reason && <p>{event.reason}</p>}</div>

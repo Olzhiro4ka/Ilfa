@@ -80,8 +80,10 @@ jobs:
       - run: uv python install 3.12
       - name: Clean database migrations and integration (includes dbt build)
         run: |
-          make migrate
           cd backend
+          uv run --locked alembic upgrade a10_invitations
+          uv run --locked alembic upgrade head
+          uv run --locked python -c 'from app.db.database import migration_head; assert migration_head() == "a11_staff"'
           uv run --locked --group analytics pytest -q
   local-a10:
     runs-on: ubuntu-24.04
@@ -114,13 +116,22 @@ jobs:
             docker volume ls -q --filter "label=com.docker.compose.project=$project" | xargs -r docker volume rm
             docker network ls -q --filter "label=com.docker.compose.project=$project" | xargs -r docker network rm
           done
+  local-a11:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - run: make app-check
   required:
     if: always()
-    needs: [fast, services, local-a10]
+    needs: [fast, services, local-a10, local-a11]
     runs-on: ubuntu-24.04
     steps:
       - env:
           FAST: ${{ needs.fast.result }}
           SERVICES: ${{ needs.services.result }}
           A10: ${{ needs.local-a10.result }}
-        run: test "$FAST" = success && test "$SERVICES" = success && test "$A10" = success
+          A11: ${{ needs.local-a11.result }}
+        run: test "$FAST" = success && test "$SERVICES" = success && test "$A10" = success && test "$A11" = success

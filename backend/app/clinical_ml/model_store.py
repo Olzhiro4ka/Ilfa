@@ -2,14 +2,14 @@
 
 import argparse
 import fcntl
+import hashlib
 import json
 import math
+import os
+import tempfile
 from datetime import UTC, date, datetime
 from pathlib import Path
-
-import joblib
-
-from .train import publish
+from uuid import UUID, uuid4
 
 
 def probability(artifact, history, cutoff):
@@ -31,6 +31,8 @@ def probability(artifact, history, cutoff):
 
 
 def verify(path):
+    import joblib
+
     artifact = joblib.load(path)
     metadata = artifact["metadata"]
     if not metadata["version"] or not metadata["trained_at"]:
@@ -42,6 +44,8 @@ def verify(path):
 
 
 def activate(active, candidate):
+    from .train import publish
+
     previous = active.with_name("previous.joblib")
     if candidate.resolve() in (active.resolve(), previous.resolve()):
         raise ValueError("Candidate must be stored separately from active and previous models")
@@ -50,6 +54,82 @@ def activate(active, candidate):
         publish(previous, verify(active))
     publish(active, artifact)
     return artifact
+
+
+
+def managed_root():
+    return Path(os.environ["ILFA_MODEL_STORE"]).resolve(strict=True)
+
+
+def sha256_file(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def save_version(root, artifact, *, dataset_id, revision, report):
+    from .train import publish
+
+    version = uuid4()
+    with tempfile.TemporaryDirectory(dir=root, prefix=".training-") as directory:
+        staged = Path(directory) / str(version)
+        staged.mkdir(mode=0o700)
+        publish(staged / "model.joblib", {key: value for key, value in artifact.items() if key != "candidates"})
+        metadata = artifact["metadata"]
+        parameters = artifact["model"].get_params()
+        safe_parameters = {
+            key: value for key, value in parameters.items()
+            if isinstance(value, (int, float, bool)) or value is None
+        }
+        manifest = {
+            "version": str(version),
+            "trained_at": metadata["trained_at"],
+            "algorithm": metadata.get("algorithm", "logistic"),
+            "feature_schema": artifact.get("feature_schema", 1),
+            "columns": list(artifact.get("columns", [])),
+            "parameters": safe_parameters,
+            "dataset_id": dataset_id,
+            "revision": revision,
+            "observed_until": metadata.get("observed_until"),
+            "cutoffs": metadata.get("cutoffs"),
+            "data_quality": metadata.get("data_quality"),
+        }
+        write_json(staged / "evaluation.json", report)
+        manifest["sha256"] = {
+            name: sha256_file(staged / name) for name in ("model.joblib", "evaluation.json")
+        }
+        write_json(staged / "manifest.json", manifest)
+        staged.rename(root / str(version))
+    return manifest
+
+
+def write_json(path, value):
+    with path.open("x", encoding="utf-8") as stream:
+        json.dump(value, stream, ensure_ascii=False, indent=2, allow_nan=False)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def managed_file(root, version: UUID, name):
+    path = root / str(version) / name
+    if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
+        raise FileNotFoundError(name)
+    return path
+
+
+def manifest_for(root, version):
+    payload = json.loads(managed_file(root, version, "manifest.json").read_text())
+    if payload["version"] != str(version):
+        raise ValueError("Version metadata mismatch")
+    return payload
+
+
+def verify_version(root, version):
+    manifest = manifest_for(root, version)
+    for name in ("model.joblib", "evaluation.json"):
+        path = managed_file(root, version, name)
+        if sha256_file(path) != manifest["sha256"][name]:
+            raise ValueError("Model checksum mismatch")
+    return verify(managed_file(root, version, "model.joblib"))
 
 
 def synthetic_catboost():
@@ -68,14 +148,59 @@ def synthetic_catboost():
     return {"model": model, "feature_schema": 2, "columns": NON_MONETARY}
 
 
+def train_synthetic(seed):
+    from datetime import timedelta
+
+    from .selection import dataset, fit
+    from .visits import END, WINDOW, generate
+
+    cuts = [date(2022, 1, 1), date(2023, 1, 1), date(2024, 1, 1)]
+    histories = generate(seed)
+    holdouts = [dataset(histories, cutoff, END) for cutoff in cuts]
+    artifact, scores = fit(holdouts)
+    artifact["metadata"] = {
+        **scores,
+        "version": f"synthetic-{seed}-{uuid4().hex[:12]}",
+        "trained_at": datetime.now(UTC).isoformat(),
+        "observed_until": (cuts[-1] + WINDOW + timedelta(days=1)).isoformat(),
+        "cutoffs": [cutoff.isoformat() for cutoff in cuts],
+        "data_quality": {"patient_keys": len(histories)},
+    }
+    return artifact, {"status": "fresh_period_unavailable", "holdout": scores}
+
+
 def main():
+    from .train import publish
+
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("verify", "activate", "rollback", "synthetic"))
-    parser.add_argument("path", type=Path)
+    parser.add_argument("action", choices=("verify", "activate", "rollback", "synthetic", "record-synthetic", "import-trusted"))
+    parser.add_argument("path", type=Path, nargs="?")
     parser.add_argument("candidate", type=Path, nargs="?")
     parser.add_argument("--algorithm", choices=("logistic", "catboost"), default="logistic",
                         help="Algorithm for the synthetic model")
+    parser.add_argument("--seed", type=int, default=4107)
+    parser.add_argument("--revision", default=os.environ.get("ILFA_CODE_REVISION"))
     args = parser.parse_args()
+    if args.action != "record-synthetic" and args.path is None:
+        parser.error("Supply the artifact path")
+    if args.action in ("record-synthetic", "import-trusted") and not args.revision:
+        parser.error("Supply the training code revision")
+    if args.action == "import-trusted":
+        artifact = verify(args.path)
+        result = save_version(
+            managed_root(), artifact, dataset_id=sha256_file(args.path), revision=args.revision,
+            report={"status": "fresh_period_unavailable", "source": "trusted_legacy"},
+        )
+        print(json.dumps(result, ensure_ascii=False))
+        return
+    if args.action == "record-synthetic":
+        artifact, report = train_synthetic(args.seed)
+        result = save_version(
+            managed_root(), artifact, dataset_id=f"synthetic-{args.seed}", revision=args.revision,
+            report=report,
+        )
+        print(json.dumps(result, ensure_ascii=False))
+        return
     if args.action == "synthetic":
         from .visits import generate, train
 

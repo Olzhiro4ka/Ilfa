@@ -84,7 +84,14 @@ async def finish_batch(connection, import_id):
         )
         return
     # The caller holds the batch row lock and finishes exactly one transition.
+    counts = (await connection.execute(text("""
+        SELECT count(*) AS uploaded, count(*) FILTER (WHERE status = 'imported') AS accepted,
+               count(*) FILTER (WHERE status = 'rejected') AS rejected
+        FROM import_files WHERE import_id = :id
+    """), {"id": import_id})).mappings().one()
+    await record_action(connection, "system", "import.complete", import_id, details=dict(counts))
     job_id = await enqueue(connection, JobType.ANALYTICS_REFRESH, {"import_id": str(import_id)})
+    await record_action(connection, "system", "analytics.enqueue", import_id)
     await connection.execute(
         text("""
         UPDATE imports SET status = 'data_saved', analytics_job_id = :job WHERE id = :id

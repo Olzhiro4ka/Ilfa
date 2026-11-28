@@ -20,7 +20,7 @@ from app.ingestion.xls import InvalidCard, parse_card
 CUTS = tuple(map(date.fromisoformat, ("2026-01-01", "2026-04-02", "2026-07-02")))
 
 
-def read_histories(directory, *, comparison=False):
+def read_histories(directory, *, comparison=False, fingerprints=None):
     counters = Counter()
     by_number = defaultdict(list)
     seen = set()
@@ -29,6 +29,8 @@ def read_histories(directory, *, comparison=False):
     for path in paths:
         content = path.read_bytes()
         digest = hashlib.sha256(content).digest()
+        if fingerprints is not None:
+            fingerprints.append(digest)
         if digest in seen:
             counters["exact_duplicates"] += 1
             continue
@@ -114,15 +116,23 @@ def publish(path, artifact):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
-    parser.add_argument("artifact", type=Path)
+    parser.add_argument("artifact", type=Path, nargs="?")
+    parser.add_argument("--revision", default=os.environ.get("ILFA_CODE_REVISION"))
     parser.add_argument("--observed-until", required=True, type=date.fromisoformat)
     parser.add_argument("--cutoffs", nargs=3, type=date.fromisoformat, default=CUTS,
                         metavar=("TRAIN", "VALIDATION", "EVALUATION"))
     args = parser.parse_args()
-    if args.artifact.name in ("model.joblib", "previous.joblib"):
+    if os.environ.get("ILFA_MODEL_STORE") and args.artifact is not None:
+        parser.error("Omit the artifact path to record a managed version")
+    if args.artifact is None and not args.revision:
+        parser.error("Supply the training code revision for managed storage")
+    if args.artifact is not None and args.artifact.name in ("model.joblib", "previous.joblib"):
         parser.error("Train to a separate candidate artifact")
     start = perf_counter()
-    histories, counts, before, before_counts = read_histories(args.source, comparison=True)
+    fingerprints = []
+    histories, counts, before, before_counts = read_histories(
+        args.source, comparison=True, fingerprints=fingerprints,
+    )
     read_seconds = perf_counter() - start
     if not histories:
         parser.error("No valid visits in export")
@@ -169,6 +179,17 @@ def main():
         "read_seconds": read_seconds,
         "feature_seconds": feature_seconds,
     }
+    if args.artifact is None:
+        from .model_store import managed_root, save_version
+
+        manifest = save_version(
+            managed_root(), artifact,
+            dataset_id=hashlib.sha256(b"".join(sorted(fingerprints))).hexdigest(),
+            revision=args.revision,
+            report={"status": "fresh_period_unavailable", "holdout": evaluation},
+        )
+        print(json.dumps(manifest, ensure_ascii=False, indent=2))
+        return
     publish(args.artifact, artifact)
     print(json.dumps(artifact["metadata"], ensure_ascii=False, indent=2))
 

@@ -1,0 +1,29 @@
+services:
+  api:
+    user: "${ILFA_APP_UID:?required}:${ILFA_APP_GID:?required}"
+    environment:
+      ILFA_PRODUCTION: "1"
+      ILFA_LOCAL_SESSIONS: "0"
+      ILFA_MODEL_STORE: /var/lib/ilfa/models
+    volumes:
+      - ${ILFA_APP_BOOTSTRAP:?required}:/var/lib/ilfa/bootstrap
+      - ${ILFA_APP_MODELS:?required}:/var/lib/ilfa/models
+    depends_on:
+      staff-init: {condition: service_completed_successfully}
+  staff-init:
+    user: "${ILFA_APP_UID:?required}:${ILFA_APP_GID:?required}"
+    extends: {file: compose.yaml, service: migrate}
+    command: [staff-init]
+    environment:
+      ILFA_PRODUCTION: "1"
+      ILFA_LOCAL_SESSIONS: "0"
+    volumes:
+      - ${ILFA_APP_BOOTSTRAP:?required}:/var/lib/ilfa/bootstrap
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+  worker:
+    environment:
+      ILFA_PRODUCTION: "1"
+      ILFA_LOCAL_SESSIONS: "0"
+  grafana:
+    ports: !reset []
