@@ -173,6 +173,16 @@ test('импорт XLS, кампания, события сообщения и �
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
   await page.getByRole('button', { name: 'Новая рассылка' }).click()
   await page.getByRole('button', { name: 'Создать черновик' }).click()
+  if (!live) {
+    const close = page.getByRole('button', { name: 'К списку кампаний' })
+    const campaignRow = page.getByRole('button', { name: 'Пригласить на повторный визит' })
+    await close.click()
+    await expect(page.getByRole('heading', { name: 'Список кампаний' })).toBeFocused()
+    await campaignRow.press('Enter')
+    await close.click()
+    await expect(campaignRow).toBeFocused()
+    await campaignRow.press('Enter')
+  }
   await page.getByRole('button', { name: 'Рассчитать аудиторию и показать текст' }).click()
   await expect(page.getByText('Получат сообщение', { exact: true }).locator('..')).toContainText('1')
   await page.getByRole('button', { name: 'Проверить на тестовом получателе' }).click()
@@ -199,15 +209,17 @@ test('импорт XLS, кампания, события сообщения и �
   await expect(page.getByRole('heading', { name: 'История отправок' })).toBeVisible()
   await expect(page.getByText('Демо-режим', { exact: true })).toBeVisible()
   const message = page.getByRole('row').filter({ has: page.getByRole('button', { name: /^События/ }) })
-  await expect(message.getByRole('cell', { name: /^(Принято провайдером|Доставлено|Ошибка|Результат неизвестен)$/ })).toBeVisible()
+  await expect(message.getByRole('cell', { name: /^(Принято провайдером|Доставлено|Ошибка|Статус неизвестен)$/ })).toBeVisible()
   await message.getByRole('button', { name: /^События/ }).click()
   await expect(page.getByRole('heading', { name: 'История событий' })).toBeVisible()
   const events = page.getByRole('heading', { name: 'История событий' }).locator('..')
-  await expect(events.getByRole('cell', { name: /^(Принято провайдером|Доставлено|Ошибка|Результат неизвестен)$/ }).first()).toBeVisible()
+  await expect(events.getByRole('cell', { name: /^(Принято провайдером|Доставлено|Ошибка|Статус неизвестен)$/ }).first()).toBeVisible()
   if (!live) {
     await expect(events.getByRole('cell', { name: 'Принято провайдером', exact: true })).toBeVisible()
     await expect(events.getByRole('cell', { name: 'Доставлено', exact: true })).toBeVisible()
-    await page.getByRole('button', { name: 'Принято провайдером', exact: true }).click()
+    await events.getByRole('button', { name: 'К сообщениям кампании' }).click()
+    await expect(message.getByRole('button', { name: /^События/ })).toBeFocused()
+    await page.getByLabel('Статус доставки').selectOption('accepted')
     await expect(message).toHaveCount(0)
   }
   const result = page.getByRole('heading', { name: 'Результаты кампании' }).locator('..')
@@ -319,14 +331,14 @@ test('два сотрудника редактируют общий чернов
     await expect(a.getByText('Последняя правка', { exact: false })).toContainText('Сотрудник 2')
     expect((await second.request.get(path)).status()).toBe(200)
     await Promise.all([a, b].map(page => page.goto(`${origin}/#overview`)))
-    await a.getByLabel('Период графиков').selectOption('daily')
-    await expect(b.getByLabel('Период графиков')).toHaveValue('monthly')
+    await a.getByLabel('Группировка графиков').selectOption('daily')
+    await expect(b.getByLabel('Группировка графиков')).toHaveValue('monthly')
     await a.reload()
-    await expect(a.getByLabel('Период графиков')).toHaveValue('daily')
+    await expect(a.getByLabel('Группировка графиков')).toHaveValue('daily')
     await a.getByRole('button', { name: 'Выйти' }).click()
     await a.getByLabel('Учётная запись').selectOption('local-colleague')
     await a.getByRole('button', { name: 'Войти', exact: true }).click()
-    await expect(a.getByLabel('Период графиков')).toHaveValue('monthly')
+    await expect(a.getByLabel('Группировка графиков')).toHaveValue('monthly')
   } finally {
     await Promise.all([first.close(), second.close(), viewer.close()])
   }
@@ -359,7 +371,7 @@ test('рабочие экраны в четырёх размерах и недо
   for (const theme of ['light', 'dark']) {
     const toggle = page.getByRole('button', { name: 'Тёмная тема' })
     if (await toggle.getAttribute('aria-pressed') !== String(theme === 'dark')) await toggle.click()
-    for (const width of [1440, 1280, 768, 390]) {
+    for (const width of [1440, 1024, 768, 390]) {
       await page.setViewportSize({ width, height: 900 })
       for (const [hash, heading, landmark] of screens) {
         await page.goto(`/#${hash}`)

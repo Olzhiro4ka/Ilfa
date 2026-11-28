@@ -92,11 +92,11 @@ export function Empty({ children = 'Данных пока нет.' }: { children
   return <p className="empty">{children}</p>
 }
 
-export function Table({ headings, rows }: { headings: string[]; rows: { key: string; cells: ReactNode[] }[] }) {
+export function Table({ headings, rows, numeric = [] }: { headings: string[]; numeric?: number[]; rows: { key: string; cells: ReactNode[] }[] }) {
   if (!rows.length) return <Empty/>
   return <div className="table-scroll" tabIndex={0} role="region" aria-label={headings.join(', ')}>
-    <table><thead><tr>{headings.map(heading => <th key={heading} scope="col">{heading}</th>)}</tr></thead>
-      <tbody>{rows.map(row => <tr key={row.key}>{row.cells.map((cell, index) => <td key={headings[index]}>{cell ?? '—'}</td>)}</tr>)}</tbody>
+    <table><thead><tr>{headings.map((heading, index) => <th key={heading} scope="col" className={numeric.includes(index) ? 'numeric' : undefined}>{heading}</th>)}</tr></thead>
+      <tbody>{rows.map(row => <tr key={row.key}>{row.cells.map((cell, index) => <td key={headings[index]} className={numeric.includes(index) ? 'numeric' : undefined}>{cell ?? '—'}</td>)}</tr>)}</tbody>
     </table></div>
 }
 
@@ -124,7 +124,7 @@ const labels: Record<string, string> = {
   pending: 'Ожидает обработки', refreshing: 'Обновляется', ready: 'Готово', imported: 'Импортирован',
   duplicate: 'Дубликат', rejected: 'Отклонён', needs_review: 'Нужна проверка', draft: 'Черновик',
   approved: 'Подтверждена', running: 'Выполняется', cancelled: 'Отменена', accepted: 'Принято провайдером',
-  delivered: 'Доставлено', unknown: 'Результат неизвестен', skipped: 'Пропущено', treatment: 'Получатели',
+  delivered: 'Доставлено', unknown: 'Статус неизвестен', skipped: 'Пропущено', treatment: 'Получатели',
   control: 'Контроль', excluded: 'Исключён', CONSENT_REVOKED: 'Согласие отозвано',
   CAMPAIGN_INACTIVE: 'Кампания остановлена', OCCASION_OUTDATED: 'Повод больше не актуален',
   NO_CONSENT: 'Согласие отсутствует',
@@ -143,8 +143,12 @@ const labels: Record<string, string> = {
 }
 export const label = (value: string) => labels[value] ?? value
 
+export function Status({ value }: { value: string }) {
+  return <span className="status" data-warning={['failed', 'rejected', 'unknown', 'completed_with_errors', 'needs_review'].includes(value)}>{label(value)}</span>
+}
+
 export function Counts({ values }: { values: Record<string, number> }) {
-  return <Table headings={['Категория', 'Количество']} rows={Object.entries(values).map(([key, value]) => ({
+  return <Table headings={['Категория', 'Количество']} numeric={[1]} rows={Object.entries(values).map(([key, value]) => ({
     key, cells: [label(key), number.format(value)],
   }))}/>
 }

@@ -139,7 +139,7 @@ test('реальный API: смена согласия, 409, отправка, 
     for (const theme of ['light', 'dark'] as const) {
       const toggle = page.getByRole('button', { name: 'Тёмная тема' })
       if (await toggle.getAttribute('aria-pressed') !== String(theme === 'dark')) await toggle.click()
-      for (const width of [1440, 1280, 768, 390]) {
+      for (const width of [1440, 1024, 768, 390]) {
         await page.setViewportSize({ width, height: 900 })
         await expect(approve(page)).toBeVisible()
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
@@ -180,7 +180,7 @@ test('реальный API: смена согласия, 409, отправка, 
   await link.click()
   await expect(page.getByRole('heading', { name: 'История событий' })).toBeFocused()
   const events = page.locator('section').filter({ has: page.getByRole('heading', { name: 'История событий' }) })
-  await expect(events.getByRole('cell', { name: /^(Доставлено|Ошибка|Результат неизвестен)$/ }).first()).toBeVisible()
+  await expect(events.getByRole('cell', { name: /^(Доставлено|Ошибка|Статус неизвестен)$/ }).first()).toBeVisible()
   if (gallery) {
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.getByRole('heading', { name: 'Статусы сообщений' }).evaluate(heading => heading.scrollIntoView({ block: 'start' }))
