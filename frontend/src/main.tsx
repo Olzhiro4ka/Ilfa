@@ -143,7 +143,8 @@ function Workspace({ session, changed, theme }: { session: Schema<'StaffSession'
         <Icon name={key === 'staff' || key === 'audit' ? 'help' : key}/><span>{sections[key]}</span>
       </a>)}</nav>
       <div className="account">
-        <span>{session.employee_login ?? employeeName(session.employee_id)}</span>
+        <div className="account-identity"><strong>{session.employee_login ?? employeeName(session.employee_id)}</strong>
+          <small>{session.role === 'viewer' ? 'Наблюдатель' : session.role === 'admin' ? 'Администратор' : 'Сотрудник'}</small></div>
         {(session.local_demo || session.production) && <button className="link" disabled={busy} onClick={async () => {
           if (window.dispatchEvent(new Event('ilfa-signout', { cancelable: true }))) {
             setBusy(true)
@@ -166,32 +167,45 @@ function Workspace({ session, changed, theme }: { session: Schema<'StaffSession'
           <p><a href="#overview">К обзору</a></p>
           <InvitationReviews canEdit={canEdit} production={session.production}/>
         </>
-        : invitationId
-        ? canEdit
-          ? <InvitationDetail key={invitationId} id={invitationId} archive={invitationArchive} production={session.production}/>
-          : <Panel title="Доступ к приглашениям">
+        : invitationId && !canEdit
+          ? <Panel title="Доступ к приглашениям">
             <p>Проверка приглашений доступна сотрудникам с правом отправки.</p>
             <a href="#overview">К обзору</a>
           </Panel>
-        : <>
-          {canEdit && <InvitationQueue key={String(invitationArchive)} archive={invitationArchive}/>}
-          {canEdit && <p><a href="#overview?invitations=a05">Индивидуальные приглашения A05</a></p>}
-          <Overview employeeId={session.employee_id} canEdit={canEdit}/>
-        </>)}
+          : <>
+            {canEdit && <div className="invitation-workspace" data-detail={Boolean(invitationId)}>
+              <div className="invitation-queue">
+                <InvitationQueue key={String(invitationArchive)} archive={invitationArchive} selected={invitationId}/>
+              </div>
+              {invitationId && <InvitationDetail key={invitationId} id={invitationId} archive={invitationArchive} production={session.production}/>}
+            </div>}
+            {!invitationId && <>
+              {canEdit && <div className="overview-links"><a href="#overview?invitations=a05">Индивидуальные приглашения A05</a>
+                <a href="#clinic-analytics" onClick={event => {
+                  event.preventDefault()
+                  document.getElementById('clinic-analytics')?.focus()
+                }}>К показателям клиники</a></div>}
+              <Overview employeeId={session.employee_id} canEdit={canEdit}/>
+            </>}
+          </>)}
       {section === 'imports' && <Imports canEdit={canEdit} canAudit={canAdmin}/>}
       {section === 'patients' && (canEdit ? <Patients key={patient} initialPatient={patient} canEdit/> : <Panel title="Доступ к карточкам">
         <p>Карточки и поиск по пациентам доступны сотрудникам. На обзоре доступны сводные данные о сегментах.</p>
         <a href="#overview">Перейти к обзору</a>
       </Panel>)}
-      {section === 'campaigns' && <Campaigns canEdit={canEdit} showMessages={selectCampaign}/>}
+      {section === 'campaigns' && <Campaigns production={session.production} canEdit={canEdit} showMessages={selectCampaign}/>}
       {section === 'messages' && <Messages id={campaign} messageId={message} select={selectCampaign} canEdit={canEdit}/>}
       {section === 'staff' && canAdmin && <><StaffAdmin/><ModelAdmin/></>}
       {section === 'audit' && canAdmin && <StaffAudit/>}
+      {(section === 'staff' || section === 'audit') && !canAdmin && <Panel title="Доступ ограничен">
+        <p>Этот раздел доступен администратору рабочего кабинета.</p>
+        <a href="#overview">Вернуться к обзору</a>
+      </Panel>}
       {section === 'help' && <>
         {session.production && <Panel title="Смена пароля"><PasswordForm changed={changed}/></Panel>}
         <Help session={session}/>
       </>}
-      {session.production && (section === 'campaigns' || section === 'messages') &&
+      {session.production && section === 'messages' &&
         <p role="status">Канал доставки не настроен.</p>}
       <Toast/>
     </main>
@@ -207,7 +221,8 @@ function App() {
   })
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
-    document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark ? '#161d1a' : '#f6f7f3')
+    const canvas = getComputedStyle(document.documentElement).getPropertyValue('--canvas').trim()
+    document.querySelector('meta[name=theme-color]')?.setAttribute('content', canvas)
   }, [dark])
 
   function toggleTheme() {

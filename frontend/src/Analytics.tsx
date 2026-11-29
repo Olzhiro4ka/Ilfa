@@ -5,7 +5,7 @@ import { Content, date, Empty, money, number, Pages, pageSize, Panel, poll, Prob
 const loadOverview = (signal: AbortSignal) => api('/api/v1/overview', 'get', { signal })
 const loadSegments = (signal: AbortSignal) => api('/api/v1/segments', 'get', { signal, query: { limit: 20 } })
 
-function DashboardTable({ title, headings, rows }: ComponentProps<typeof Table> & { title: string }) {
+function DashboardTable({ title, headings, rows, numeric }: ComponentProps<typeof Table> & { title: string }) {
   const [size, setSize] = useState(25)
   const [offset, setOffset] = useState(0)
   const start = Math.min(offset, Math.max(0, Math.ceil(rows.length / size) - 1) * size)
@@ -17,12 +17,12 @@ function DashboardTable({ title, headings, rows }: ComponentProps<typeof Table> 
         setOffset(0)
       }}><option value={25}>25</option><option value={50}>50</option></select></label>
     </div>}
-    <Table headings={headings} rows={rows.slice(start, start + size)}/>
+    <Table headings={headings} numeric={numeric} rows={rows.slice(start, start + size)}/>
     <Pages offset={start} total={rows.length} change={setOffset} size={size}/>
   </details>
 }
 
-function Trend({ title, points }: { title: string; points: { period: string; day: string; value: number; display: string }[] }) {
+function Trend({ title, unit, points }: { title: string; unit: string; points: { period: string; day: string; value: number; display: string }[] }) {
   let minimum = 0
   let maximum = 0
   for (const point of points) {
@@ -37,14 +37,18 @@ function Trend({ title, points }: { title: string; points: { period: string; day
   const x = (index: number) => duration > 0 ? 12 + (days[index] - firstDay) / duration * 456 : 240
   return <Panel title={title}>
     {points.length ? <>
+      <p className="chart-scale">{unit} · {number.format(minimum)}–{number.format(maximum)}</p>
       <svg className="chart" viewBox="0 0 480 160" aria-hidden="true">
         {[12, 46, 80, 114, 148].map(level => <line className="gridline" key={level} x1="12" x2="468" y1={level} y2={level}/>)}
         <line className="baseline" x1="12" x2="468" y1={y(0)} y2={y(0)}/>
         <polyline className="trend" points={points.map((point, index) => `${x(index)},${y(point.value)}`).join(' ')}/>
         {points.length <= 32 && points.map((point, index) => <circle className="dot" key={point.period} cx={x(index)} cy={y(point.value)} r="3"/>)}
       </svg>
-      <div className="chart-endpoints"><span>{points[0].period} · {points[0].display}</span><span>{points.at(-1)?.period} · {points.at(-1)?.display}</span></div>
-      <DashboardTable title="Значения графика" headings={['Период', 'Значение']} rows={points.map(point => ({
+      <div className="chart-endpoints">
+        <span>{points[0].period} · {points[0].display}</span>
+        {points.length > 1 && <span>{points.at(-1)?.period} · {points.at(-1)?.display}</span>}
+      </div>
+      <DashboardTable title="Значения графика" headings={['Период', 'Значение']} numeric={[1]} rows={points.map(point => ({
         key: point.period, cells: [point.period, point.display],
       }))}/>
     </> : <Empty/>}
@@ -65,7 +69,7 @@ function DeliverySummary({ id }: { id: string }) {
       <div><dt>Принято провайдером</dt><dd>{number.format(data.message_status_counts.accepted ?? 0)}</dd></div>
       <div><dt>Доставлено</dt><dd>{number.format(data.delivered)}</dd></div>
       <div><dt>Ошибка</dt><dd>{number.format(data.message_status_counts.failed ?? 0)}</dd></div>
-      <div><dt>Результат неизвестен</dt><dd>{number.format(data.message_status_counts.unknown ?? 0)}</dd></div>
+      <div><dt>Статус неизвестен</dt><dd>{number.format(data.message_status_counts.unknown ?? 0)}</dd></div>
     </dl>
     <a href={`#messages?campaign=${encodeURIComponent(id)}`}>Открыть результаты</a>
   </div>}</Content>
@@ -102,14 +106,14 @@ export function Overview({ employeeId, canEdit }: { employeeId?: string | null; 
   })
   return <>
     <Content value={overview}>{data => {
-      if (!data.snapshot) return <section className="panel hero"><h2>Загрузите данные для первого среза</h2>
+      if (!data.snapshot) return <section className="panel hero" id="clinic-analytics" tabIndex={-1}><h2>Загрузите данные для первого среза</h2>
         <p>После обработки XLS здесь появятся визиты, пациенты и выручка. Следите за публикацией среза в истории импортов.</p>
-        <a className="button primary" href="#imports">Перейти к импорту</a></section>
+        <a className="button primary" href="#imports">{canEdit ? 'Перейти к импорту' : 'Открыть историю импортов'}</a></section>
       const series = monthly
         ? data.visits_monthly.map(item => ({ ...item, day: item.month, period: item.month.slice(0, 7) }))
         : data.visits_daily.map(item => ({ ...item, day: item.visit_date, period: date(item.visit_date) }))
       return <>
-        <section className="clinic-summary" aria-labelledby="clinic-metrics">
+        <section className="clinic-summary" id="clinic-analytics" tabIndex={-1} aria-labelledby="clinic-metrics">
           <div className="section-heading"><div>
             <h2 id="clinic-metrics">Показатели клиники</h2>
             <p className="muted">Данные на {date(data.snapshot.as_of_date)}</p>
@@ -118,7 +122,7 @@ export function Overview({ employeeId, canEdit }: { employeeId?: string | null; 
             ['Визиты', number.format(data.visit_count)], ['Известные начисления', money(data.revenue)], ['Уникальные пациенты', number.format(data.patient_count)],
           ].map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
         </section>
-        <div className="actions"><label>Период графиков <select value={monthly ? 'monthly' : 'daily'} onChange={event => {
+        <div className="actions"><label>Группировка графиков <select value={monthly ? 'monthly' : 'daily'} onChange={event => {
           const period = event.target.value
           setMonthly(period === 'monthly')
           try { if (preferenceKey) localStorage.setItem(preferenceKey, period) } catch { /* Browser preference is optional. */ }
@@ -126,13 +130,13 @@ export function Overview({ employeeId, canEdit }: { employeeId?: string | null; 
           <option value="monthly">По месяцам</option><option value="daily">По дням</option>
         </select></label></div>
         <div className="columns">
-          <Trend title="Визиты по времени" points={series.map(item => ({ period: item.period, day: item.day, value: item.visit_count, display: number.format(item.visit_count) }))}/>
-          <Trend title="Известные начисления по времени" points={series.map(item => ({ period: item.period, day: item.day, value: Number(item.revenue), display: money(item.revenue) }))}/>
+          <Trend title="Визиты по времени" unit="Визиты" points={series.map(item => ({ period: item.period, day: item.day, value: item.visit_count, display: number.format(item.visit_count) }))}/>
+          <Trend title="Известные начисления по времени" unit="Рубли" points={series.map(item => ({ period: item.period, day: item.day, value: Number(item.revenue), display: money(item.revenue) }))}/>
         </div>
-        <DashboardTable title="Выручка по услугам" headings={['Услуга', 'Количество', 'Выручка']} rows={data.service_revenue.map(item => ({
+        <DashboardTable title="Выручка по услугам" headings={['Услуга', 'Количество', 'Выручка']} numeric={[1, 2]} rows={data.service_revenue.map(item => ({
           key: item.service_name, cells: [item.service_name, item.quantity, money(item.revenue)],
         }))}/>
-        <DashboardTable title="Когорты LTV" headings={['Когорта', 'Горизонт, дней', 'Пациенты', 'Выручка на пациента']} rows={data.ltv_cohorts.map(item => ({
+        <DashboardTable title="Когорты LTV" headings={['Когорта', 'Горизонт, дней', 'Пациенты', 'Выручка на пациента']} numeric={[1, 2, 3]} rows={data.ltv_cohorts.map(item => ({
           key: `${item.cohort_month}-${item.horizon_days}`,
           cells: [item.cohort_month.slice(0, 7), item.horizon_days, item.cohort_size, money(item.revenue_per_patient)],
         }))}/>
@@ -141,7 +145,7 @@ export function Overview({ employeeId, canEdit }: { employeeId?: string | null; 
     <Panel title="Размеры сегментов"><Content value={segments}>{data => <>
       {data.snapshot && <p>Срез сегментов от {date(data.snapshot.as_of_date)}</p>}
       <p className="muted">Один пациент может входить в несколько групп. Сумма по группам может превышать число уникальных пациентов.</p>
-      <Table headings={['Сегмент', 'Условия', 'Пациенты']} rows={data.items.map(item => ({
+      <Table headings={['Сегмент', 'Условия', 'Пациенты']} numeric={[2]} rows={data.items.map(item => ({
         key: item.segment_id, cells: [segmentNames[item.segment_id], segmentConditions[item.segment_id], number.format(item.patient_count)],
       }))}/>
     </>}</Content></Panel>
@@ -191,7 +195,8 @@ function PatientHistory({ id, canEdit }: { id: string; canEdit: boolean }) {
   }), [id, offset])
   const value = useResource(load, poll)
   return <Panel title="Карточка пациента"><Content value={value}>{data => <>
-    <p>{data.surname} {data.given_name} · Срез от {date(data.snapshot?.as_of_date)}</p>
+    <h3 className="patient-name">{data.surname} {data.given_name}</h3>
+    <p className="muted">Срез от {date(data.snapshot?.as_of_date)}</p>
     <dl className="facts"><div><dt>Согласие на связь</dt><dd>{data.messaging_consent == null
       ? 'Нет записи' : data.messaging_consent ? 'Действует' : 'Отозвано'}</dd></div>
       <div><dt>Визиты в срезе</dt><dd>{data.frequency}</dd></div>
@@ -213,7 +218,7 @@ function PatientHistory({ id, canEdit }: { id: string; canEdit: boolean }) {
       key: item.segment_id, cells: [segmentNames[item.segment_id], reasons[item.reason_code] ?? item.reason_code],
     }))}/>
     <h3>История визитов</h3>
-    <Table headings={['Дата визита', 'Выручка']} rows={data.visits.items.map(item => ({
+    <Table headings={['Дата визита', 'Выручка']} numeric={[1]} rows={data.visits.items.map(item => ({
       key: item.id, cells: [date(item.visit_date), item.revenue == null ? 'Неизвестна' : money(item.revenue)],
     }))}/>
     <Pages offset={offset} total={data.visits.total} change={setOffset}/>
@@ -244,31 +249,31 @@ export function Patients({ canEdit, initialPatient }: { canEdit: boolean; initia
   }), [segment, offset, search])
   const value = useResource(load, poll)
   return <>
-    {initialPatient && patient && <PatientHistory key={patient} id={patient} canEdit={canEdit}/>}
+    {initialPatient && patient && <><p><a href="#patients">К списку пациентов</a></p><PatientHistory key={patient} id={patient} canEdit={canEdit}/></>}
     <Panel title="Список пациентов">
-      <form className="actions" onSubmit={event => {
+      <form className="actions filterbar patient-filters" onSubmit={event => {
         event.preventDefault()
         setSearch(query.trim())
         setOffset(0)
         setPatient('')
       }}>
         <label>Имя или фамилия <input type="search" name="patient" autoComplete="off" maxLength={120} value={query} onChange={event => setQuery(event.target.value)}/></label>
-        <button>Найти</button>
+        <label>Сегмент <select value={segment} onChange={event => {
+          setSegment(event.target.value as typeof segment)
+          setOffset(0)
+          setPatient('')
+        }}><option value="">Все пациенты</option>{Object.entries(segmentNames).map(([key, text]) => <option key={key} value={key}>{text}</option>)}</select></label>
+        <button className="primary">Найти</button>
         {(search || segment) && <button type="button" onClick={() => {
           setQuery(''); setSearch(''); setSegment(''); setOffset(0); setPatient('')
         }}>Сбросить фильтры</button>}
       </form>
-      <label>Сегмент <select value={segment} onChange={event => {
-        setSegment(event.target.value as typeof segment)
-        setOffset(0)
-        setPatient('')
-      }}><option value="">Все пациенты</option>{Object.entries(segmentNames).map(([key, text]) => <option key={key} value={key}>{text}</option>)}</select></label>
       <Content value={value}>{data => <>
         {data.snapshot
           ? <p>Найдено {number.format(data.total)} · Срез от {date(data.snapshot.as_of_date)}</p>
           : <p>Дождитесь публикации среза после <a href="#imports">импорта</a>.</p>}
         {segment && <p className="notice">{segmentNames[segment]} · {segmentConditions[segment]}</p>}
-        <Table headings={['Пациент', 'Последний визит', 'Визиты', 'Сегменты']} rows={data.items.map(item => ({
+        <Table headings={['Пациент', 'Последний визит', 'Визиты', 'Сегменты']} numeric={[2]} rows={data.items.map(item => ({
           key: item.patient_id,
           cells: [<button className="link" aria-expanded={patient === item.patient_id} onClick={() => setPatient(patient === item.patient_id ? '' : item.patient_id)}>
             {[item.surname, item.given_name].filter(Boolean).join(' ') || 'Карточка пациента'}

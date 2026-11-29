@@ -83,9 +83,12 @@ test('очередь, прямая ссылка, конфликт версии �
   await expect(page.getByText(task.text, { exact: true })).toBeVisible()
   const gallery = process.env.ILFA_SCREENSHOTS_DIR
   if (gallery) await mkdir(gallery, { recursive: true })
-  for (const width of [1440, 390]) {
+  for (const width of [1440, 1024, 390]) {
     await page.setViewportSize({ width, height: 900 })
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+    const queue = page.getByRole('heading', { name: 'Приглашения на проверке' })
+    if (width === 390) await expect(queue).toBeHidden()
+    else await expect(queue).toBeVisible()
     if (gallery) await page.screenshot({ path: `${gallery}/invitation-${width}.png`, fullPage: true })
   }
   expect(attempts).toBe(0)

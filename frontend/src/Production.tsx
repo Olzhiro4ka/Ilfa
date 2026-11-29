@@ -103,6 +103,7 @@ export function StaffAdmin() {
     }
   }
   function update(employee: Schema<'Employee'>, role = employee.role, blocked = employee.blocked) {
+    if (role !== employee.role && !window.confirm(`Изменить роль ${employee.login}: ${roles[employee.role]} → ${roles[role]}?`)) return
     void run(async () => {
       await api('/api/v1/staff/{employee}', 'patch', { params: { employee: employee.id }, body: { role, blocked } })
     })
@@ -129,7 +130,7 @@ export function StaffAdmin() {
       <p><code>{password}</code> <button onClick={() => setPassword(undefined)}>Закрыть</button></p>
     </div>}
     <Problem error={error}/>
-    <Content value={staff}>{employees => <div className="table-wrap"><table>
+    <Content value={staff}>{employees => <div className="table-scroll" role="region" aria-label="Сотрудники и доступ" tabIndex={0}><table>
       <thead><tr><th>Логин</th><th>Роль</th><th>Доступ</th><th>Сессии и пароль</th></tr></thead>
       <tbody>{employees.map(employee => <tr key={employee.id}>
         <td>{employee.login}{employee.temporary && <small> · Требуется смена пароля</small>}</td>
@@ -182,7 +183,7 @@ export function StaffAudit({ entity }: { entity?: string }) {
       <button className="primary">Применить</button>
     </form>}
     <Content value={journal}>{entries => <>
-      <div className="table-wrap"><table>
+      <div className="table-scroll" role="region" aria-label="Записи журнала" tabIndex={0}><table>
         <thead><tr><th>Время (Москва)</th><th>Источник</th><th>Действие</th><th>Объект</th><th>Результат</th><th>Запрос</th></tr></thead>
         <tbody>{entries.map(entry => <tr key={entry.id}>
           <td>{timestamp.format(new Date(entry.occurred_at))}</td>
@@ -209,6 +210,7 @@ export function ModelAdmin() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>()
   async function run(version: string, operation: 'activate' | 'rollback' | 'report') {
+    if (operation !== 'report' && !window.confirm(`Активная версия: ${models.data?.active ?? 'отсутствует'}. Сделать активной версию ${version}?`)) return
     setBusy(true)
     setError(undefined)
     try {
@@ -229,7 +231,7 @@ export function ModelAdmin() {
     <Content value={models}>{data => <>
       {!data.active && <p>Прогноз недоступен. Активная версия отсутствует.</p>}
       {!data.versions.length && <p>Версии обучения отсутствуют.</p>}
-      <div className="table-wrap"><table>
+      <div className="table-scroll" role="region" aria-label="Версии моделей" tabIndex={0}><table>
         <thead><tr><th>Версия</th><th>Алгоритм</th><th>Обучена (Москва)</th><th>Управление</th></tr></thead>
         <tbody>{data.versions.map(model => <tr key={model.version}>
           <td>{model.version}{model.version === data.active && <strong> · Активна</strong>}</td>

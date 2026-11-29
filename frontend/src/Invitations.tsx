@@ -14,7 +14,7 @@ const statuses = {
   accepted: 'Принято провайдером',
   delivered: 'Доставлено',
   failed: 'Ошибка отправки',
-  unknown: 'Результат неизвестен',
+  unknown: 'Статус неизвестен',
   stopped: 'Остановлено',
 }
 const consents = { granted: 'Действует', revoked: 'Отозвано', missing: 'Нет записи' }
@@ -30,7 +30,7 @@ const taskLink = (id: string, archive: boolean) => {
   return `#overview?${params}`
 }
 
-export function InvitationQueue({ archive }: { archive: boolean }) {
+export function InvitationQueue({ archive, selected }: { archive: boolean; selected?: string }) {
   const [offset, setOffset] = useState(0)
   const load = useCallback((signal: AbortSignal) => api('/api/v1/invitations', 'get', {
     query: { limit: queuePageSize, offset, status: archive ? 'history' : 'active' }, signal,
@@ -52,10 +52,12 @@ export function InvitationQueue({ archive }: { archive: boolean }) {
       {data.items.length
         ? <ul className="invitation-list" role="list">{data.items.map(task => <li key={task.id}>
           <div>
-            <a href={taskLink(task.id, archive)}><strong>{task.patient.display_name || 'Карточка пациента'}</strong></a>
+            <a href={taskLink(task.id, archive)} aria-current={selected === task.id ? "true" : undefined}><strong>{task.patient.display_name || 'Карточка пациента'}</strong></a>
             <p>{task.reason.label} · {date(task.reason.fact_date)}</p>
           </div>
-          <span className="status">{task.status === 'pending' && !task.can_approve ? 'Нужна ручная проверка' : statuses[task.status]}</span>
+          {(archive || !task.can_approve) && <span className="status" data-warning={task.status === 'pending'}>
+            {task.status === 'pending' ? 'Нужна ручная проверка' : statuses[task.status]}
+          </span>}
         </li>)}</ul>
         : <Empty>{archive ? 'Обработанных приглашений пока нет.' : 'Приглашений на проверке пока нет.'}</Empty>}
       <Pages total={data.total} offset={offset} change={setOffset} size={queuePageSize}/>
@@ -109,8 +111,9 @@ function InvitationReview({ id, archive, reload, production }: { id: string; arc
       const task = data.status === 'pending' ? approved ?? data : data
       return <>
         <div className="invitation-toolbar">
-          <strong>{task.patient.display_name || 'Карточка пациента'}</strong>
-          <span className="status">{statuses[task.status]}</span>
+          <div><h3 className="invitation-patient">{task.patient.display_name || 'Карточка пациента'}</h3>
+            <a href={`#patients?patient=${encodeURIComponent(task.patient.id)}`}>Карточка пациента</a></div>
+          <span className="status" data-warning={['failed', 'stopped', 'unknown'].includes(task.status)}>{statuses[task.status]}</span>
         </div>
         <div className="invitation-detail">
           <div>
@@ -134,7 +137,7 @@ function InvitationReview({ id, archive, reload, production }: { id: string; arc
           <div>
             <h3>Текст приглашения</h3>
             <p className="message-text">{task.text}</p>
-            <p className="muted">Канал · Демо-провайдер</p>
+            <p className="muted">{production ? 'Канал доставки не настроен' : 'Канал · Демо-провайдер'}</p>
             <details>
               <summary>Версии правила и блоков</summary>
               <p>Правило <span className="identifier">{task.reason.rule_id}</span> · версия {task.reason.rule_version}</p>
@@ -143,6 +146,7 @@ function InvitationReview({ id, archive, reload, production }: { id: string; arc
               </li>)}</ul>
             </details>
             {task.stop_reason && <p className="notice">{task.stop_reason}</p>}
+            {task.status === 'pending' && !task.can_approve && !task.stop_reason && <p className="notice">Нужна ручная проверка. Сверьте согласие на связь и сведения о записи пациента.</p>}
             <Problem error={failure}/>
             {conflict
               ? <button onClick={reload}>Загрузить актуальный черновик</button>

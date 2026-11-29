@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from 'react'
 import { StaffAudit } from './Production'
 import { api, type Schema } from './api'
-import { announceSuccess, Content, Counts, Empty, label, Pages, pageSize, Panel, poll, Problem, Table, time, useResource } from './ui'
+import { announceSuccess, Content, Counts, Empty, label, Pages, pageSize, Panel, poll, Problem, Status, Table, time, useResource } from './ui'
 
 const batchSize = 8
 const fileLimit = 8 * 1024 * 1024
@@ -25,7 +25,7 @@ function FileReport({ id }: { id: string }) {
   const files = useResource(load)
   return <Panel title="Отчёт по файлам"><Content value={files}>{data => <>
     <Table headings={['Идентификатор файла', 'Статус', 'Причина']} rows={data.items.map(item => ({
-      key: item.file_id, cells: [item.file_id, label(item.status), item.reason_code ? label(item.reason_code) : '—'],
+      key: item.file_id, cells: [item.file_id, <Status value={item.status}/>, item.reason_code ? label(item.reason_code) : '—'],
     }))}/>
     <Pages offset={offset} total={data.total} change={setOffset}/>
   </>}</Content></Panel>
@@ -40,9 +40,10 @@ function Batch({ id, canFinalize, canAudit }: { id: string; canFinalize: boolean
   const status = useResource(load, active)
   return <>
     <Panel title="Состояние пачки"><Content value={status}>{data => <>
-      <dl className="facts"><div><dt>Импорт</dt><dd>{label(data.status)}</dd></div>
-        <div><dt>Обновление аналитики</dt><dd>{label(data.analytics_state)}</dd></div>
+      <dl className="facts"><div><dt>Импорт</dt><dd><Status value={data.status}/></dd></div>
+        <div><dt>Обновление аналитики</dt><dd><Status value={data.analytics_state}/></dd></div>
         <div><dt>Обработано файлов</dt><dd>{data.total - data.pending} из {data.total}</dd></div></dl>
+      {data.status === 'completed_with_errors' && <p className="notice">Пачка обработана частично. Результат и причину по каждому файлу можно проверить в отчёте ниже.</p>}
       {['pending', 'refreshing'].includes(data.analytics_state) && <p className="notice">До публикации обновления в кабинете доступен предыдущий срез, если он уже был опубликован.</p>}
       {data.analytics_state === 'ready' && <p><a href="#patients">Проверить пациентов в опубликованном срезе</a></p>}
       {data.analytics_state === 'failed' && <p className="notice">Аналитика не обновилась. Уточните состояние пересчёта у администратора стенда.</p>}
@@ -142,10 +143,10 @@ export function Imports({ canEdit, canAudit }: { canEdit: boolean; canAudit?: bo
     <Panel title="История импортов"><button onClick={history.refresh}>Обновить список</button>
       <Content value={history}>{data => <>
         {!data.items.length && <Empty>{canEdit ? 'Загрузите XLS, чтобы создать первую пачку.' : 'Импорты появятся после загрузки XLS сотрудником.'}</Empty>}
-        {!!data.items.length && <Table headings={['Создан', 'Импорт', 'Аналитика', 'Файлы']} rows={data.items.map(item => ({
+        {!!data.items.length && <Table headings={['Создан', 'Импорт', 'Аналитика', 'Файлы']} numeric={[3]} rows={data.items.map(item => ({
           key: item.import_id, cells: [<button className="link" aria-expanded={selected === item.import_id}
             onClick={() => setSelected(selected === item.import_id ? '' : item.import_id)}>{time(item.created_at)}</button>,
-          label(item.status), label(item.analytics_state), item.total],
+          <Status value={item.status}/>, <Status value={item.analytics_state}/>, item.total],
         }))}/>}
         <Pages offset={offset} total={data.total} change={setOffset}/>
       </>}</Content>
