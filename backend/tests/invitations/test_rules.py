@@ -95,6 +95,10 @@ def test_plain_drafts_use_only_versioned_safe_blocks():
     for kind in rules.RULES:
         draft = rules.render(kind)
         assert draft["channel"] == "demo"
-        assert all(block["version"] == 1 for block in draft["blocks"])
+        assert draft["blocks"][-1] == {"id": "clinic-signature", "version": 2}
         assert "Здравствуйте!" in draft["text"]
-        assert "плановый визит" in rules.render("general")["text"]
+    assert "после визита" in rules.render("general")["text"]
+    assert "по вашему плану" in rules.render("hygiene", planned=True)["text"]
+    assert "по вашему плану" not in rules.render("hygiene")["text"]
+    assert rules.render("control", "  Анна  ")["text"].startswith("Здравствуйте, Анна!")
+    assert rules.render("control", " ")["text"].startswith("Здравствуйте!")

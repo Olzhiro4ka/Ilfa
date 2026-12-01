@@ -147,7 +147,9 @@ def snapshot(patient, candidates: list[rules.Candidate], facts: rules.Facts,
         "booking_status": "no_match" if facts.booking_known else "unknown",
         "can_approve": blocked is None,
         "occasion_keys": [candidate.key for candidate in candidates],
-        **rules.render(candidates[0].kind),
+        **rules.render(
+            candidates[0].kind, patient["given_name"], planned=candidates[0].kind in facts.plans,
+        ),
     }
 
 
@@ -212,8 +214,9 @@ async def refresh_locked(connection, patient, today=None):
         return
     if production_enabled() and await connection.scalar(text("""
         SELECT EXISTS (SELECT 1 FROM invitation_reviews
-          WHERE patient_id = :id AND status = 'approved' AND fingerprint = :fingerprint)
-    """), {"id": patient_id, "fingerprint": fingerprint}):
+          WHERE patient_id = :id AND status = 'approved'
+            AND draft->'occasion_keys'->>0 = :occasion)
+    """), {"id": patient_id, "occasion": candidates[0].key}):
         if pending:
             await stop_review(connection, pending, rules.CHANGED, facts)
         return
