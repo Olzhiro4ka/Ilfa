@@ -376,7 +376,7 @@ pre { max-width: 100%; overflow: auto; }
 .status::before { content: ""; display: inline-block; width: .45em; height: .45em; margin-inline-end: .45em; vertical-align: .13em; border-radius: 50%; background: currentColor; }
 .status[data-warning="true"] { color: var(--problem-text); background: var(--problem-surface); }
 .patient-link { display: inline-block; padding-block: .35rem; font-weight: 700; }
-.patient-back { display: inline-flex; align-items: center; min-height: 2.65rem; margin-bottom: .65rem; font-weight: 650; }
+.patient-back { margin-bottom: .65rem; }
 .patient-card {
   display: grid;
   gap: var(--gap);

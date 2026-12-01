@@ -113,7 +113,7 @@ function ReviewDetail({ item, heading, canSubmit, busy, setBusy, refresh, back, 
     <button type="button" className="link review-back" disabled={busy} onClick={back}>К списку задач</button>
     <header>
       <h3 id="review-patient-heading" ref={heading} tabIndex={-1}>{item.patient_name}</h3>
-      <a href={patientLink(item.patient_id)}>Карточка пациента</a>
+      <a href={`${patientLink(item.patient_id)}&invitations=a05`}>Карточка пациента</a>
     </header>
     <p>{item.reason_code === 'LAPSED_AFTER_FIRST_VISIT' && 'С первого и единственного визита прошло не менее 180 дней. Это повод предложить повторный приём.'}</p>
     <dl className="review-facts">

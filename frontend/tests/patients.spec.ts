@@ -50,7 +50,7 @@ test('поиск, переход в карточку и возврат к спи
   await page.getByText('Профилактический осмотр', { exact: true }).click()
   await expect(page.getByText('Учебный Специалист')).toBeVisible()
 
-  await page.getByRole('link', { name: 'К списку пациентов' }).click()
+  await page.getByRole('link', { name: 'Назад к списку пациентов' }).click()
   await expect(page.getByRole('searchbox')).toHaveValue('Учебный')
   await page.goBack()
   await expect(page.getByRole('heading', { name: 'Учебный Пациент' })).toBeVisible()
@@ -59,4 +59,8 @@ test('поиск, переход в карточку и возврат к спи
   await expect(page.getByRole('heading', { name: 'Учебный Пациент' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'История визитов' })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375)
+
+  await page.goto(`/#patients?patient=${id}&invitations=a05`)
+  await page.getByRole('link', { name: 'Назад к приглашениям' }).click()
+  await expect(page).toHaveURL(/#overview\?invitations=a05$/)
 })
