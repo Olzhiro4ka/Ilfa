@@ -92,6 +92,7 @@ STATE_TABLES = (
     "patients", "visits", "visit_services", "imports", "import_files", "import_source_files",
     "analytics_snapshot", "campaigns", "campaign_audience", "messaging_consents",
     "messages", "message_provider_events", "staff_audit",
+    "invitation_reviews", "invitation_review_history",
 )
 
 OBJECT_FINGERPRINT = """
@@ -120,7 +121,12 @@ def state_fingerprint(command, env):
     objects = run(command + [
         "exec", "-T", "api", "python", "-c", OBJECT_FINGERPRINT,
     ], env=env, capture_output=True, text=True).stdout
-    assert "visits|2|" in postgres and "campaigns|0|" not in postgres
+    assert "visits|3|" in postgres, "Expected two campaign visits and one contact visit"
+    assert "campaigns|0|" not in postgres, "Expected a campaign from browser acceptance"
+    assert any(
+        line.startswith("invitation_reviews|") and not line.startswith("invitation_reviews|0|")
+        for line in postgres.splitlines()
+    ), "Expected a review from browser acceptance"
     return postgres, objects
 
 
@@ -253,6 +259,7 @@ def main():
                     "ILFA_A10_URL": values(path)["ILFA_PUBLIC_ORIGIN"],
                     "ILFA_E2E_CLINICAL": "1",
                     "ILFA_A10_RETURN_XLS": str(generated / "return.xls"),
+                    "ILFA_CONTACT_XLS": str(generated / "contact.xls"),
                 }
                 run(
                     ["npm", "run", "test:a10", "--", "--reporter=list,html"],

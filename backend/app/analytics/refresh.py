@@ -64,7 +64,7 @@ async def capture(database, schema: str, as_of_date: date | None):
                 "visits": "SELECT id AS visit_id, patient_id, visit_date, revenue FROM visits",
                 "patients": "SELECT id AS patient_id, surname, given_name FROM patients",
                 "visit_services": """
-                    SELECT visit_id, line_number, name AS service_name, quantity, amount
+                    SELECT visit_id, line_number, name AS service_name, doctor, quantity, amount
                     FROM visit_services
                 """,
                 "service_stages": "SELECT start_service, end_service FROM analytics_service_stages",
@@ -137,21 +137,25 @@ async def refresh(connection, database, *, as_of_date=None, store=None, job=None
     try:
         metadata = await capture(database, schema, as_of_date)
         await build(database, schema, store=store, job=job)
-        await connection.execute(
-            text("INSERT INTO analytics_snapshot_versions (version) VALUES (:version)"),
-            {"version": version},
-        )
-        await connection.execute(
-            text("""
-                INSERT INTO analytics_snapshot (version, as_of_date, source_captured_at, published_at)
-                VALUES (:version, :as_of_date, :source_captured_at, clock_timestamp())
-                ON CONFLICT (singleton) DO UPDATE SET
-                    version = excluded.version, as_of_date = excluded.as_of_date,
-                    source_captured_at = excluded.source_captured_at,
-                    published_at = excluded.published_at
-            """),
-            {"version": version, **metadata},
-        )
+        async with connection.begin_nested():
+            await connection.execute(
+                text("INSERT INTO analytics_snapshot_versions (version) VALUES (:version)"),
+                {"version": version},
+            )
+            await connection.execute(
+                text("""
+                    INSERT INTO analytics_snapshot (version, as_of_date, source_captured_at, published_at)
+                    VALUES (:version, :as_of_date, :source_captured_at, clock_timestamp())
+                    ON CONFLICT (singleton) DO UPDATE SET
+                        version = excluded.version, as_of_date = excluded.as_of_date,
+                        source_captured_at = excluded.source_captured_at,
+                        published_at = excluded.published_at
+                """),
+                {"version": version, **metadata},
+            )
+            from app.invitations.service import refresh_reviews
+
+            await refresh_reviews(connection)
     except (Exception, asyncio.CancelledError):
         async with database.begin() as cleanup:
             await cleanup.execute(text(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))

@@ -3,13 +3,15 @@ from enum import StrEnum
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, BeforeValidator
 from sqlalchemy import text
 
 from app.core.auth import Role, require_role
 from app.core.contracts import Money, Page, VisitSummary
 from app.db.database import engine
+from app.invitations import rules, service
+from app.invitations.api import InvitationReason
 
 from .refresh import snapshot_schema
 
@@ -67,10 +69,26 @@ class Patients(Published, Page[Patient]):
     pass
 
 
+class PatientService(BaseModel):
+    name: str
+    doctor: str | None
+
+
+class PatientVisit(VisitSummary):
+    services: list[PatientService]
+
+
+class PatientContact(InvitationReason):
+    status: str
+
+
 class PatientDetail(Published, Patient):
     messaging_consent: bool | None = None
     consent_updated_at: datetime | None = None
-    visits: Page[VisitSummary]
+    visits: Page[PatientVisit]
+    typical_interval_days: int | None
+    interval_visit_days: int
+    contacts: list[PatientContact]
 
 
 class Daily(BaseModel):
@@ -229,11 +247,13 @@ PATIENT_WITH_MEMBERSHIPS = """
 @router.get("/patients", dependencies=[Depends(require_role(Role.operator))])
 async def patients(
     connection: Connection,
+    response: Response,
     limit: Limit = 50,
     offset: Offset = 0,
     segment_id: SegmentId | None = None,
     search: Annotated[str | None, Query(max_length=120)] = None,
 ) -> Patients:
+    response.headers["Cache-Control"] = "private, no-store"
     snapshot = await published_snapshot(connection)
     if snapshot is None:
         return Patients(snapshot=None, items=[], total=0, limit=limit, offset=offset)
@@ -270,9 +290,11 @@ async def patients(
 async def patient(
     connection: Connection,
     patient_id: UUID,
+    response: Response,
     limit: Limit = 50,
     offset: Offset = 0,
 ) -> PatientDetail:
+    response.headers["Cache-Control"] = "private, no-store"
     snapshot = await published_snapshot(connection)
     if snapshot is None:
         raise HTTPException(404, "Пациент отсутствует в опубликованном срезе")
@@ -290,7 +312,12 @@ async def patient(
         SELECT v.visit_id AS id, v.visit_date,
                CASE WHEN EXISTS (SELECT 1 FROM {schema}.stg_visit_services s
                                  WHERE s.visit_id = v.visit_id)
-                    THEN v.revenue::text END AS revenue
+                    THEN v.revenue::text END AS revenue,
+               ARRAY(
+                   SELECT jsonb_build_object('name', s.service_name, 'doctor', to_jsonb(s) ->> 'doctor')
+                   FROM {schema}.source_visit_services s
+                   WHERE s.visit_id = v.visit_id ORDER BY s.line_number
+               ) AS services
         FROM {schema}.stg_visits v
         WHERE patient_id = :patient ORDER BY visit_date DESC, visit_id LIMIT :limit OFFSET :offset
     """,
@@ -298,16 +325,54 @@ async def patient(
         limit=limit,
         offset=offset,
     )
-    consent_result = await connection.execute(
-        text("SELECT granted, updated_at FROM messaging_consents WHERE patient_id = :id"), {"id": patient_id},
+    interval = (await rows(connection, f"""
+        WITH days AS (SELECT DISTINCT visit_date FROM {schema}.stg_visits WHERE patient_id = :patient),
+        gaps AS (SELECT visit_date - lag(visit_date) OVER (ORDER BY visit_date) AS days FROM days)
+        SELECT count(*) AS visit_days, CASE WHEN count(*) >= 3
+            THEN round(percentile_cont(0.5) WITHIN GROUP (ORDER BY days))::int END AS typical_days
+        FROM gaps
+    """, patient=patient_id))[0]
+    facts, consent_version = await service.facts_for(
+        connection, patient_id, snapshot.as_of_date, version=snapshot.version,
     )
-    consent = consent_result.mappings().one_or_none()
+    # The latest review for each primary occasion is authoritative for delivery status.
+    history = await rows(connection, """
+        SELECT DISTINCT ON (occasion) r.draft -> 'occasion_keys' ->> 0 AS occasion,
+            coalesce(nullif(m.status, 'skipped'), r.status) AS status, r.stop_reason
+        FROM invitation_reviews r LEFT JOIN messages m ON m.invitation_id = r.id
+        WHERE r.patient_id = :patient
+        ORDER BY occasion, r.updated_at DESC, r.id
+    """, patient=patient_id)
+    reviews = {row["occasion"]: row for row in history}
+    available, blocked = rules.choose(facts)
+    contacts = []
+    for candidate in rules.candidates_for(facts):
+        review = reviews.get(candidate.key)
+        if review:
+            status = review["stop_reason"] or {
+                "pending": "В очереди на проверку", "approved": "Утверждено",
+                "queued": "В очереди отправки", "accepted": "Принято провайдером",
+                "delivered": "Доставлено", "failed": "Ошибка доставки",
+                "unknown": "Результат доставки неизвестен", "stopped": "Остановлено",
+            }[review["status"]]
+        elif candidate.kind in facts.booked_kinds:
+            status = rules.BOOKING_MATCH
+        elif candidate.due_date > facts.today:
+            status = "Дата контакта ещё не наступила"
+        elif candidate in available:
+            status = blocked or "Дополнительный повод для того же контакта"
+        else:
+            status = blocked or rules.OUTDATED
+        contacts.append(PatientContact(**candidate.public(), status=status))
     return PatientDetail(
-        messaging_consent=consent["granted"] if consent is not None else None,
-        consent_updated_at=consent["updated_at"] if consent is not None else None,
+        messaging_consent={"granted": True, "revoked": False, "missing": None}[facts.consent],
+        consent_updated_at=consent_version,
+        typical_interval_days=interval["typical_days"],
+        interval_visit_days=interval["visit_days"],
+        contacts=sorted(contacts, key=lambda item: item.due_date),
         snapshot=snapshot,
         **features[0],
-        visits=Page[VisitSummary](
+        visits=Page[PatientVisit](
             items=visits,
             total=features[0]["frequency"],
             limit=limit,

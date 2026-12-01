@@ -1,11 +1,13 @@
 import hashlib
 import json
+from dataclasses import replace
 from datetime import date
 from uuid import UUID, uuid4
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from app.analytics.refresh import snapshot_schema
 from app.core.audit import record_action
 from app.core.auth import demo_enabled, production_enabled
 from app.jobs import JobType, enqueue
@@ -28,13 +30,24 @@ async def review_date(connection: AsyncConnection) -> date:
     ))
 
 
+async def published_cutoff(connection):
+    return (await connection.execute(text(
+        "SELECT version, as_of_date FROM analytics_snapshot"
+    ))).one_or_none()
+
+
 async def facts_for(connection: AsyncConnection, patient_id: UUID, today: date,
-                    *, ignore_message_id: UUID | None = None):
+                    *, ignore_message_id: UUID | None = None, version: UUID | None = None):
+    schema = snapshot_schema(version) if version else None
+    visits = f"{schema}.stg_visits" if schema else "visits"
+    services = f"{schema}.stg_visit_services" if schema else "visit_services"
+    visit_id = "visit_id" if schema else "id"
+    service_name = "service_name" if schema else "name"
     params = {
         "id": patient_id, "today": today, "hygiene": rules.DEMO_HYGIENE_SERVICE,
         "ignore": ignore_message_id,
     }
-    row = (await connection.execute(text("""
+    row = (await connection.execute(text(f"""
         SELECT
             c.granted, c.updated_at,
             recent.id AS visit_id, recent.visit_date,
@@ -54,16 +67,16 @@ async def facts_for(connection: AsyncConnection, patient_id: UUID, today: date,
         FROM patients p
         LEFT JOIN messaging_consents c ON c.patient_id = p.id
         LEFT JOIN LATERAL (
-            SELECT id, visit_date FROM visits
+            SELECT {visit_id} AS id, visit_date FROM {visits}
             WHERE patient_id = p.id AND visit_date <= :today
-            ORDER BY visit_date DESC, id LIMIT 1
+            ORDER BY visit_date DESC, {visit_id} LIMIT 1
         ) recent ON true
         LEFT JOIN LATERAL (
-            SELECT v.id, v.visit_date FROM visits v
+            SELECT v.{visit_id} AS id, v.visit_date FROM {visits} v
             WHERE v.patient_id = p.id AND v.visit_date <= :today AND EXISTS (
-                SELECT FROM visit_services s WHERE s.visit_id = v.id AND s.name = :hygiene
+                SELECT FROM {services} s WHERE s.visit_id = v.{visit_id} AND s.{service_name} = :hygiene
             )
-            ORDER BY v.visit_date DESC, v.id LIMIT 1
+            ORDER BY v.visit_date DESC, v.{visit_id} LIMIT 1
         ) hygiene ON true
         WHERE p.id = :id
     """), params)).mappings().one()
@@ -97,6 +110,27 @@ async def facts_for(connection: AsyncConnection, patient_id: UUID, today: date,
         last_accepted=row["last_accepted"],
         consumed=frozenset(row["consumed"]),
     ), row["updated_at"].isoformat() if row["updated_at"] else None
+
+
+async def current_facts(connection, patient_id, today=None, *, ignore_message_id=None):
+    cutoff = await published_cutoff(connection) if today is None else None
+    if cutoff is None:
+        return await facts_for(
+            connection, patient_id, today or await review_date(connection), ignore_message_id=ignore_message_id,
+        )
+    facts, _ = await facts_for(
+        connection, patient_id, cutoff.as_of_date, version=cutoff.version, ignore_message_id=ignore_message_id,
+    )
+    live, consent_version = await facts_for(
+        connection, patient_id, await review_date(connection),
+        ignore_message_id=ignore_message_id,
+    )
+    return replace(
+        live,
+        today=cutoff.as_of_date,
+        last_visit=facts.last_visit if facts.last_visit == live.last_visit else None,
+        last_hygiene=facts.last_hygiene if facts.last_hygiene == live.last_hygiene else None,
+    ), consent_version
 
 
 def snapshot(patient, candidates: list[rules.Candidate], facts: rules.Facts,
@@ -149,14 +183,16 @@ async def refresh_patient(connection: AsyncConnection, patient_id: UUID, *,
     patient = await lock_patient(connection, patient_id)
     if patient is None:
         return
-    await refresh_locked(connection, patient, today or await review_date(connection))
+    await refresh_locked(connection, patient, today)
 
 
-async def refresh_locked(connection, patient, today):
+async def refresh_locked(connection, patient, today=None):
     patient_id = patient["id"]
     pending = (await connection.execute(text("""
         SELECT * FROM invitation_reviews WHERE patient_id = :patient_id AND status = 'pending'
     """), {"patient_id": patient_id})).mappings().one_or_none()
+    if today is None and pending is None and await published_cutoff(connection) is None:
+        return
     queued = await connection.scalar(text("""
         SELECT EXISTS (
             SELECT FROM messages WHERE patient_id = :id
@@ -165,7 +201,7 @@ async def refresh_locked(connection, patient, today):
     """), {"id": patient_id})
     if queued:
         return
-    facts, consent_version = await facts_for(connection, patient_id, today)
+    facts, consent_version = await current_facts(connection, patient_id, today)
     candidates, blocked = rules.choose(facts)
     if not candidates:
         if pending:
@@ -197,6 +233,18 @@ async def refresh_locked(connection, patient, today):
         await record_action(connection, "system", "invitation.create", invitation_id)
 
 
+async def refresh_reviews(connection, today=None):
+    patients = (await connection.execute(text("""
+        SELECT patient_id FROM messaging_consents WHERE granted
+        UNION
+        SELECT patient_id FROM invitation_reviews WHERE status = 'pending'
+        ORDER BY patient_id
+    """))).scalars().all()
+    for patient_id in patients:
+        await refresh_patient(connection, patient_id, today=today)
+    return len(patients)
+
+
 async def refresh_calendar(connection: AsyncConnection, *, today: date | None = None) -> int:
     today = today or await review_date(connection)
     checkpoint = await connection.scalar(text("SELECT review_date FROM invitation_calendar"))
@@ -210,15 +258,7 @@ async def refresh_calendar(connection: AsyncConnection, *, today: date | None = 
     """), {"today": today})
     if not acquired:
         return 0
-    patients = (await connection.execute(text("""
-        SELECT patient_id FROM messaging_consents WHERE granted
-        UNION
-        SELECT patient_id FROM invitation_reviews WHERE status = 'pending'
-        ORDER BY patient_id
-    """))).scalars().all()
-    for patient_id in patients:
-        await refresh_patient(connection, patient_id, today=today)
-    return len(patients)
+    return await refresh_reviews(connection, today)
 
 
 async def reconcile_failed(connection: AsyncConnection) -> None:
@@ -243,23 +283,31 @@ async def stop_send(connection, record, message_id, reason):
         await stop_review(connection, record, reason)
 
 
-async def approve(connection: AsyncConnection, invitation_id: UUID, revision: int, actor: str):
+async def approve(connection: AsyncConnection, invitation_id: UUID, revision: int, actor: str,
+                  *, custom_text: str | None = None):
     patient_id = await connection.scalar(text("""
         SELECT patient_id FROM invitation_reviews WHERE id = :id
     """), {"id": invitation_id})
     if patient_id is None:
         return "missing"
     patient = await lock_patient(connection, patient_id)
-    await refresh_locked(connection, patient, await review_date(connection))
+    await refresh_locked(connection, patient)
     record = (await connection.execute(text("""
         SELECT * FROM invitation_reviews WHERE id = :id
     """), {"id": invitation_id})).mappings().one()
     if record["approved_by"] == actor and record["revision"] == revision:
-        return "approved"
+        return "approved" if custom_text in (None, record["draft"]["text"]) else "conflict"
     if record["status"] != "pending" or record["revision"] != revision:
         return "conflict"
     if record["stop_reason"] is not None:
         return "blocked"
+    if custom_text is not None:
+        # The fingerprint tracks the occasion and remains valid for worker revalidation.
+        await connection.execute(text("""
+            UPDATE invitation_reviews
+            SET draft = jsonb_set(draft, '{text}', to_jsonb(CAST(:message AS text)))
+            WHERE id = :id
+        """), {"id": invitation_id, "message": custom_text})
     if production_enabled():
         await connection.execute(text("""
             UPDATE invitation_reviews SET status = 'approved', approved_by = :actor,
@@ -299,8 +347,7 @@ async def send(connection: AsyncConnection, message_id: UUID, provider: Provider
     """), {"id": message_id})
     if state != "queued" or record["status"] != "queued":
         return
-    today = await review_date(connection)
-    facts, consent_version = await facts_for(connection, patient["id"], today, ignore_message_id=message_id)
+    facts, consent_version = await current_facts(connection, patient["id"], ignore_message_id=message_id)
     candidates, blocked = rules.choose(facts)
     if not blocked:
         _, fingerprint = canonical(snapshot(patient, candidates, facts, None, consent_version))
@@ -311,4 +358,4 @@ async def send(connection: AsyncConnection, message_id: UUID, provider: Provider
     else:
         for event in await provider.submit(connection, message_id, record["draft"]["text"]):
             await record_event(connection, event)
-    await refresh_locked(connection, patient, today)
+    await refresh_locked(connection, patient)

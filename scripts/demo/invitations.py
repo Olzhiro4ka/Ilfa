@@ -8,8 +8,9 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
 
+from app.analytics.refresh import refresh
 from app.db.database import engine
-from app.invitations.service import lock_patient, refresh_patient
+from app.invitations.service import lock_patient
 
 SOURCE = "ilfa-invitation-demo"
 CASES = (
@@ -72,7 +73,8 @@ async def seed():
                         VALUES (:visit, 1, 'Профессиональная гигиена полости рта', 'Демо', 1, 0, 0)
                         ON CONFLICT (visit_id, line_number) DO NOTHING
                     """), params)
-                await refresh_patient(connection, patient)
+        async with db.begin() as connection:
+            await refresh(connection, db)
     finally:
         await db.dispose()
     print("Synthetic invitation examples prepared.")
