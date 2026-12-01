@@ -191,7 +191,7 @@ function Workspace({ session, changed, theme }: { session: Schema<'StaffSession'
             </>}
           </>)}
       {section === 'imports' && <Imports canEdit={canEdit} canAudit={canAdmin}/>}
-      {section === 'patients' && (canEdit ? <Patients patient={patient}/> : <Panel title="Доступ к карточкам">
+      {section === 'patients' && (canEdit ? <Patients patient={patient} fromInvitations={campaignInvitations}/> : <Panel title="Доступ к карточкам">
         <p>Карточки и поиск по пациентам доступны сотрудникам. На обзоре доступны сводные данные о сегментах.</p>
         <a href="#overview">Перейти к обзору</a>
       </Panel>)}

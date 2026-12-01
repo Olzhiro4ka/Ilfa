@@ -296,7 +296,7 @@ const segmentConditions: Record<Schema<'SegmentId'>, string> = {
 
 export const patientLink = (id: string) => `#patients?patient=${encodeURIComponent(id)}`
 
-export function Patients({ patient }: { patient: string }) {
+export function Patients({ patient, fromInvitations }: { patient: string; fromInvitations: boolean }) {
   const [query, setQuery] = useState('')
   const [search, setSearch] = useState('')
   const [segment, setSegment] = useState<Schema<'SegmentId'> | ''>('')
@@ -306,7 +306,9 @@ export function Patients({ patient }: { patient: string }) {
   }), [segment, offset, search])
   const value = useResource(load, poll)
   if (patient) return <>
-    <a className="patient-back" href="#patients">К списку пациентов</a>
+    <a className="button patient-back" href={fromInvitations ? '#overview?invitations=a05' : '#patients'}>
+      <span aria-hidden="true">←&nbsp;</span>{fromInvitations ? 'Назад к приглашениям' : 'Назад к списку пациентов'}
+    </a>
     <PatientHistory key={patient} id={patient}/>
   </>
   return <Panel title="Список пациентов">
