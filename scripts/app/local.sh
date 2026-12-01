@@ -23,7 +23,6 @@ compose() (
   unset POSTGRES_PASSWORD DATABASE_URL AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY ILFA_PROXY_TOKEN
   unset ILFA_DEMO_PROVIDER_TOKEN GRAFANA_PASSWORD ILFA_PUBLIC_ORIGIN ILFA_HTTP_PORT
   unset ILFA_BACKEND_IMAGE ILFA_FRONTEND_IMAGE COMPOSE_PROFILES
-  export ILFA_BUILD_DEMO_RANKER=0
   if [ -n "${ILFA_APP_PROFILE:-}" ]; then export COMPOSE_PROFILES="$ILFA_APP_PROFILE"; fi
   if [ -n "${ILFA_APP_TLS_CONFIG:-}" ]; then
     docker compose --env-file "$state/app.env" -p "$project" -f compose.yaml -f compose.app.yaml -f compose.app.tls.yaml "$@"

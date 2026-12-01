@@ -31,7 +31,8 @@ async def maintain(database, store, imports, publisher):
 
 async def consume(worker):
     while True:
-        await worker.poll()
+        if not await worker.poll():
+            await asyncio.sleep(0.25)
 
 
 async def run(args):

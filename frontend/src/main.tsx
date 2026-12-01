@@ -135,7 +135,7 @@ function Workspace({ session, changed, theme }: { session: Schema<'StaffSession'
     else location.hash = 'messages'
   }
 
-  return <div className="layout">
+  return <div className={section === 'overview' && !campaignInvitations && !invitationId ? 'layout dashboard' : 'layout'}>
     <a className="skip" href="#content" onClick={event => { event.preventDefault(); heading.current?.focus() }}>К содержимому</a>
     <aside className="sidebar">
       <a className="brand-link" href="#overview"><Brand/></a>

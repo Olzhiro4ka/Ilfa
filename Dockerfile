@@ -5,12 +5,6 @@ WORKDIR /srv/ilfa/backend
 COPY --from=backend_src pyproject.toml uv.lock ./
 RUN uv sync --locked --no-dev --group analytics --group ml && \
     uv pip install --python .venv/bin/python prometheus-client==0.23.1
-COPY --from=backend_src app/messaging/blocks.py app/messaging/templates.py ./app/messaging/
-COPY --from=backend_src ml_pilots/invitations.py ./ml_pilots/invitations.py
-ARG ILFA_BUILD_DEMO_RANKER=1
-RUN if [ "$ILFA_BUILD_DEMO_RANKER" = 1 ]; then mkdir -p /srv/ilfa/.ml-pilots/invitations && \
-    OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 .venv/bin/python -m ml_pilots.invitations \
-      /srv/ilfa/.ml-pilots/invitations/model.json; fi
 COPY --from=backend_src app ./app
 COPY --from=backend_src migrations ./migrations
 COPY --from=backend_src alembic.ini ./

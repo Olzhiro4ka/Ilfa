@@ -339,6 +339,10 @@ def test_production_approval_without_delivery(stand, monkeypatch, tmp_path):
 
     async def states():
         async with stand.begin() as conn:
+            # Simulate an approval prepared before the template changed.
+            await conn.execute(text("""
+                UPDATE invitation_reviews SET fingerprint = 'previous-template' WHERE id = :id
+            """), {"id": item["id"]})
             stale = uuid4()
             patient = await conn.scalar(text("""
                 INSERT INTO invitation_reviews (id, patient_id, status, draft, fingerprint)

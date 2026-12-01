@@ -36,11 +36,9 @@ demo-seed:
 
 .PHONY: ml-pilots
 ml-pilots:
-	@cd backend && status=0; for pilot in visits replies; do \
-		for action in generate train evaluate demo; do \
-			uv run --locked --group ml python -m ml_pilots $$pilot $$action || { status=1; break; }; \
-		done; \
-	done; exit $$status
+	@cd backend && for action in generate train evaluate demo; do \
+		uv run --locked --group ml python -m ml_pilots visits $$action || exit $$?; \
+	done
 
 .PHONY: ml-pilots-test
 ml-pilots-test:
