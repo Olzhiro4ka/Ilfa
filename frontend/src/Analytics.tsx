@@ -113,16 +113,16 @@ export function Overview({ employeeId, canEdit }: { employeeId?: string | null; 
         ? data.visits_monthly.map(item => ({ ...item, day: item.month, period: item.month.slice(0, 7) }))
         : data.visits_daily.map(item => ({ ...item, day: item.visit_date, period: date(item.visit_date) }))
       return <>
-        <section className="clinic-summary" id="clinic-analytics" tabIndex={-1} aria-labelledby="clinic-metrics">
+        <section className="clinic-summary panel" id="clinic-analytics" tabIndex={-1} aria-labelledby="clinic-metrics">
           <div className="section-heading"><div>
             <h2 id="clinic-metrics">Показатели клиники</h2>
             <p className="muted">Данные на {date(data.snapshot.as_of_date)}</p>
-          </div><div className="actions">{canEdit && <a href="#patients">Пациенты и сегменты</a>}<a href="#imports">История импортов</a></div></div>
+          </div><div className="actions">{canEdit && <a className="button primary" href="#patients">Пациенты и сегменты</a>}<a href="#imports">История импортов</a></div></div>
           <dl className="metrics">{[
             ['Визиты', number.format(data.visit_count)], ['Известные начисления', money(data.revenue)], ['Уникальные пациенты', number.format(data.patient_count)],
           ].map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
         </section>
-        <div className="actions"><label>Группировка графиков <select value={monthly ? 'monthly' : 'daily'} onChange={event => {
+        <div className="actions dashboard-period"><label>Группировка графиков <select value={monthly ? 'monthly' : 'daily'} onChange={event => {
           const period = event.target.value
           setMonthly(period === 'monthly')
           try { if (preferenceKey) localStorage.setItem(preferenceKey, period) } catch { /* Browser preference is optional. */ }
