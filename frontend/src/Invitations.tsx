@@ -137,7 +137,7 @@ function InvitationReview({ id, archive, reload, production }: { id: string; arc
                 {reason.label} · с {date(reason.due_date)} · {reason.source}
               </li>)}</ul>
             </details>}
-            <PatientHistory id={task.patient.id} canEdit={false} compact/>
+            <PatientHistory id={task.patient.id} compact/>
           </div>
           <div>
             <h3>Текст приглашения</h3>

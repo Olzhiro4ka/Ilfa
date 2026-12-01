@@ -7,7 +7,7 @@ type InvitationReceipt = Schema<'InvitationQueued'> | Schema<'InvitationApproved
 
 const pageSize = 25
 const blockMessages = {
-  consent_required: 'Зафиксируйте действующее согласие в карточке пациента.',
+  consent_required: 'Для отправки требуется действующее согласие пациента.',
   draft_missing: 'Сервер пока не подготовил текст приглашения.',
 }
 const reviewErrors: Record<string, string> = {

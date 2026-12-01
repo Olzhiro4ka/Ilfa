@@ -87,7 +87,7 @@ test('состояния очереди, устаревший текст и жу
   await expect(queue(page).getByText('Задач в очереди 3')).toBeVisible()
   await queue(page).getByRole('button', { name: /Пациент без согласия/ }).click()
   await expect(approve(page)).toBeDisabled()
-  await expect(queue(page).getByText(/Зафиксируйте действующее согласие/)).toBeVisible()
+  await expect(queue(page).getByText(/Для отправки требуется действующее согласие/)).toBeVisible()
   await queue(page).getByRole('button', { name: /Пациент без текста/ }).click()
   await expect(approve(page)).toBeDisabled()
   await expect(queue(page).getByText(/Сервер пока не подготовил/)).toBeVisible()
