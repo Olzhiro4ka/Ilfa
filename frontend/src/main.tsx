@@ -108,6 +108,7 @@ function Workspace({ session, changed, theme }: { session: Schema<'StaffSession'
   const [busy, setBusy] = useState(false)
   const heading = useRef<HTMLHeadingElement>(null)
   const canEdit = session.role !== 'viewer'
+  const pageTitle = section === 'patients' && canEdit && patient ? 'Карточка пациента' : sections[section]
   const canAdmin = session.production && session.role === 'admin'
   useEffect(() => {
     function navigate() {
@@ -119,14 +120,15 @@ function Workspace({ session, changed, theme }: { session: Schema<'StaffSession'
         (next === 'overview' && nextParams.has('invitation')) ||
         (next === 'messages' && nextParams.has('message'))
       )
-      if (!hasDetail && (next !== section || next === 'overview')) {
+      if (!hasDetail && (next !== section || next === 'overview' ||
+        (next === 'patients' && (nextParams.get('patient') ?? '') !== patient))) {
         requestAnimationFrame(() => heading.current?.focus())
       }
     }
     window.addEventListener('hashchange', navigate)
     return () => window.removeEventListener('hashchange', navigate)
-  }, [section, canEdit])
-  useEffect(() => { document.title = `${sections[section]} · Ильфа` }, [section])
+  }, [section, canEdit, patient])
+  useEffect(() => { document.title = `${pageTitle} · Ильфа` }, [pageTitle])
 
   function selectCampaign(id: string) {
     if (id) location.hash = `messages?campaign=${encodeURIComponent(id)}`
@@ -159,7 +161,7 @@ function Workspace({ session, changed, theme }: { session: Schema<'StaffSession'
       </div>
     </aside>
     <main id="content">
-      <header className="page-heading"><h1 ref={heading} tabIndex={-1}>{sections[section]}</h1>
+      <header className="page-heading"><h1 ref={heading} tabIndex={-1}>{pageTitle}</h1>
         <div className="page-tools">{session.local_demo && <span className="demo">Демо-режим</span>}{theme}</div>
       </header>
       {section === 'overview' && (campaignInvitations
@@ -189,7 +191,7 @@ function Workspace({ session, changed, theme }: { session: Schema<'StaffSession'
             </>}
           </>)}
       {section === 'imports' && <Imports canEdit={canEdit} canAudit={canAdmin}/>}
-      {section === 'patients' && (canEdit ? <Patients key={patient} initialPatient={patient} canEdit/> : <Panel title="Доступ к карточкам">
+      {section === 'patients' && (canEdit ? <Patients patient={patient} canEdit/> : <Panel title="Доступ к карточкам">
         <p>Карточки и поиск по пациентам доступны сотрудникам. На обзоре доступны сводные данные о сегментах.</p>
         <a href="#overview">Перейти к обзору</a>
       </Panel>)}

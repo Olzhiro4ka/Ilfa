@@ -201,70 +201,97 @@ export function PatientHistory({ id, canEdit, compact = false }: { id: string; c
     const next = data.contacts?.find(contact => contact.status === 'В очереди на проверку')
       ?? data.contacts?.find(contact => contact.due_date >= (data.snapshot?.as_of_date ?? ''))
       ?? data.contacts?.[0]
-    const chronology = (entries: typeof visits) => <ol className="visit-timeline">
-      {entries.map(visit => <li key={visit.id}><details>
-        <summary><time dateTime={visit.visit_date}>{date(visit.visit_date)}</time>
-          {' · '}{visit.services?.[0]?.name ?? 'Услуги не указаны'}
-          {(visit.services?.length ?? 0) > 1 && ` и ещё ${visit.services.length - 1}`}
-          <small className="muted"> · Начисления {visit.revenue == null ? 'неизвестны' : money(visit.revenue)}</small>
-        </summary>
-        {visit.services?.length > 0 && <ul>{visit.services.map((service, index) =>
-          <li key={index}>{service.name}{service.doctor && ` · ${service.doctor}`}</li>
-        )}</ul>}
-      </details></li>)}
-    </ol>
-    const fullCard = <>
-      <h3 className="patient-name">{data.surname} {data.given_name}</h3>
-      <p className="muted">Срез от {date(data.snapshot?.as_of_date)}</p>
-      <dl className="facts"><div><dt>Согласие на связь</dt><dd>{data.messaging_consent == null
-        ? 'Нет записи' : data.messaging_consent ? 'Действует' : 'Отозвано'}</dd></div>
-        <div><dt>Последний визит</dt><dd>{lastVisit}</dd></div>
-        <div><dt>Визиты за период</dt><dd>{data.frequency} · {firstVisit}{firstVisit === lastVisit ? '' : ` — ${lastVisit}`}</dd></div>
-        <div><dt>Типичный интервал между датами визитов</dt><dd>{data.typical_interval_days == null
-          ? 'Недостаточно данных для оценки регулярности'
-          : `Медиана ${data.typical_interval_days} дн. · ${data.interval_visit_days} разных дат визита`}</dd></div>
-        {next && <>
-          <div><dt>Плановый контакт</dt><dd>{next.label} · {date(next.due_date)}</dd></div>
-          <div><dt>Статус контакта</dt><dd>{next.status}</dd></div>
-        </>}</dl>
-      <h4>Поводы для контакта</h4>
-      <ul className="workflow">
-        {data.contacts?.map(contact => <li key={contact.rule_id}>
-          <strong>{contact.label} · {date(contact.due_date)}</strong>
-          <div>{contact.source} · {date(contact.fact_date)}. {contact.status}.</div>
-          {contact.rule_id === 'last-visit' && <div>Дата по правилу клиники. Сверьте, не было ли визита после даты среза.</div>}
-        </li>)}
-        <li><strong>Контроль после имплантации · ручная проверка</strong>
-          <div>Сверьте этап имплантации, назначенный срок и состоявшийся контроль. В выгрузке есть услуги, а этап и контроль отдельно не отмечены.</div></li>
-        <li><strong>Обсуждение комплексного лечения · ручная проверка</strong>
-          <div>{data.possible_unfinished_stage ? 'По справочнику услуг есть возможный незавершённый этап. Сверьте его с планом лечения.' : 'Подтверждённый план комплексного лечения в XLS отсутствует.'}</div></li>
-      </ul>
-      {canEdit && <button disabled={busy} onClick={async () => {
-        const granted = !data.messaging_consent
-        if (!window.confirm(granted ? 'Зафиксировать полученное согласие на связь?' : 'Зафиксировать отзыв согласия на связь?')) return
-        setBusy(true)
-        setFailure(undefined)
-        try {
-          await api('/api/v1/patients/{patient_id}/messaging-consent', 'put', { params: { patient_id: id }, body: { granted, expected_updated_at: data.consent_updated_at ?? null } })
-          value.refresh()
-        } catch (error) { setFailure(error); value.refresh() } finally { setBusy(false) }
-      }}>{data.messaging_consent ? 'Зафиксировать отзыв согласия' : 'Зафиксировать согласие'}</button>}
-      <Problem error={failure}/>
-      <ClinicalTools key={`${id}/${data.consent_updated_at ?? ''}/${data.snapshot?.version ?? ''}`} id={id} showDraft={!compact}/>
-      <h3>Причины попадания в сегменты</h3>
-      <Table headings={['Сегмент', 'Причина']} rows={data.memberships.map(item => ({
-        key: item.segment_id, cells: [segmentNames[item.segment_id], reasons[item.reason_code] ?? item.reason_code],
-      }))}/>
-      <h3>История визитов</h3>
-      {chronology(visits)}
-      <Pages offset={offset} total={data.visits.total} change={setOffset}/>
-    </>
+    const chronology = (entries: typeof visits) => entries.length ? <ol className="visit-timeline">
+      {entries.map(visit => {
+        const services = visit.services ?? []
+        const overview = <>
+          <time dateTime={visit.visit_date}>{date(visit.visit_date)}</time>
+          <span>{services[0]?.name ?? 'Услуги не указаны'}
+            {services.length > 1 && <small>Ещё услуг: {services.length - 1}</small>}</span>
+          <span className="visit-amount">{visit.revenue == null ? 'Начисления неизвестны' : money(visit.revenue)}</span>
+        </>
+        return <li key={visit.id}>{services.length ? <details>
+          <summary className="visit-summary">{overview}</summary>
+          <ul className="visit-services">{services.map((service, index) =>
+            <li key={index}>{service.name}{service.doctor && <small>{service.doctor}</small>}</li>
+          )}</ul>
+        </details> : <div className="visit-summary">{overview}</div>}</li>
+      })}
+    </ol> : <Empty>Визиты в этом срезе отсутствуют.</Empty>
+    const fullCard = <div className={compact ? 'patient-card patient-card-compact' : 'patient-card'}>
+      <header className="patient-profile">
+        {compact
+          ? <h3 className="patient-name">{data.surname} {data.given_name}</h3>
+          : <h2 className="patient-name">{data.surname} {data.given_name}</h2>}
+        {data.snapshot && <p className="muted">Данные на {date(data.snapshot.as_of_date)}</p>}
+        <dl className="patient-stats">
+          <div><dt>Визитов в срезе</dt><dd>{number.format(data.frequency)}</dd><dd className="muted">Первый визит {firstVisit}</dd></div>
+          <div><dt>Последний визит</dt><dd>{lastVisit}</dd></div>
+          <div><dt>Типичный интервал</dt><dd>{data.typical_interval_days == null
+            ? 'Недостаточно данных для оценки регулярности' : `${number.format(data.typical_interval_days)} дн.`}</dd>
+            {data.typical_interval_days != null && <dd className="muted">Медиана по {number.format(data.interval_visit_days)} датам визитов</dd>}</div>
+        </dl>
+      </header>
+      <section className="panel patient-visits">
+        <h3>История визитов</h3>
+        {chronology(visits)}
+        <Pages offset={offset} total={data.visits.total} change={setOffset}/>
+      </section>
+      <div className="patient-side">
+        <section className="panel patient-contact">
+          <h3>Связь с пациентом</h3>
+          <p className="patient-consent"><span>Согласие на связь</span><strong>{data.messaging_consent == null
+            ? 'Нет записи' : data.messaging_consent ? 'Действует' : 'Отозвано'}</strong></p>
+          {canEdit && <button disabled={busy} onClick={async () => {
+            const granted = !data.messaging_consent
+            if (!window.confirm(granted ? 'Зафиксировать полученное согласие на связь?' : 'Зафиксировать отзыв согласия на связь?')) return
+            setBusy(true)
+            setFailure(undefined)
+            try {
+              await api('/api/v1/patients/{patient_id}/messaging-consent', 'put', { params: { patient_id: id }, body: { granted, expected_updated_at: data.consent_updated_at ?? null } })
+              value.refresh()
+            } catch (error) { setFailure(error); value.refresh() } finally { setBusy(false) }
+          }}>{data.messaging_consent ? 'Зафиксировать отзыв согласия' : 'Зафиксировать согласие'}</button>}
+          <Problem error={failure}/>
+          <ClinicalTools key={`${id}/${data.consent_updated_at ?? ''}/${data.snapshot?.version ?? ''}`} id={id} showDraft={!compact}/>
+          {next && <div className="patient-next">
+            <h4>Плановый контакт</h4>
+            <strong>{next.label}</strong>
+            <p>{date(next.due_date)} <span className="muted">{next.status}</span></p>
+          </div>}
+          <details className="patient-reasons">
+            <summary>Все поводы для контакта</summary>
+            <ul className="patient-context">
+              {data.contacts?.map(contact => <li key={contact.rule_id}>
+                <strong>{contact.label}</strong>
+                <div>{date(contact.due_date)} · {contact.status}</div>
+                <div className="muted">{contact.source} · {date(contact.fact_date)}</div>
+                {contact.rule_id === 'last-visit' && <p>Дата по правилу клиники. Проверьте визиты после даты среза.</p>}
+              </li>)}
+              <li><strong>Контроль после имплантации</strong>
+                <p>Вручную сверьте этап имплантации, назначенный срок и состоявшийся контроль. В XLS указаны услуги.</p></li>
+              <li><strong>Обсуждение комплексного лечения</strong>
+                <p>{data.possible_unfinished_stage ? 'По справочнику услуг есть возможный незавершённый этап. Сверьте его с планом лечения.' : 'Подтверждённый план комплексного лечения в XLS отсутствует.'}</p></li>
+            </ul>
+          </details>
+        </section>
+        <section className="panel">
+          <h3>Сегменты</h3>
+          {data.memberships.length ? <ul className="patient-context">
+            {data.memberships.map(item => <li key={item.segment_id}>
+              <strong>{segmentNames[item.segment_id]}</strong>
+              <p className="muted">{reasons[item.reason_code] ?? item.reason_code}</p>
+            </li>)}
+          </ul> : <Empty>Пациент не входит в сегменты среза.</Empty>}
+        </section>
+      </div>
+    </div>
     return compact ? <>
       {offset === 0 && <><h3>Последние визиты</h3>{chronology(visits.slice(0, 3))}</>}
       <details className="invitation-prediction"><summary>Карточка пациента</summary>{fullCard}</details>
     </> : fullCard
   }}</Content>
-  return compact ? card : <Panel title="Карточка пациента">{card}</Panel>
+  return card
 }
 const reasons: Record<string, string> = {
   FIRST_VISIT_WITHIN_30_DAYS: 'Первый визит за последние 30 дней',
@@ -280,50 +307,49 @@ const segmentConditions: Record<Schema<'SegmentId'>, string> = {
   long_absent: reasons.NO_VISIT_FOR_180_DAYS,
 }
 
-export function Patients({ canEdit, initialPatient }: { canEdit: boolean; initialPatient: string }) {
+export const patientLink = (id: string) => `#patients?patient=${encodeURIComponent(id)}`
+
+export function Patients({ canEdit, patient }: { canEdit: boolean; patient: string }) {
   const [query, setQuery] = useState('')
   const [search, setSearch] = useState('')
   const [segment, setSegment] = useState<Schema<'SegmentId'> | ''>('')
   const [offset, setOffset] = useState(0)
-  const [patient, setPatient] = useState(initialPatient)
   const load = useCallback((signal: AbortSignal) => api('/api/v1/patients', 'get', {
     query: { segment_id: segment || undefined, offset, limit: pageSize, search: search || undefined }, signal,
   }), [segment, offset, search])
   const value = useResource(load, poll)
-  return <>
-    {initialPatient && patient && <><p><a href="#patients">К списку пациентов</a></p><PatientHistory key={patient} id={patient} canEdit={canEdit}/></>}
-    <Panel title="Список пациентов">
-      <form className="actions filterbar patient-filters" onSubmit={event => {
-        event.preventDefault()
-        setSearch(query.trim())
-        setOffset(0)
-        setPatient('')
-      }}>
-        <label>Имя или фамилия <input type="search" name="patient" autoComplete="off" maxLength={120} value={query} onChange={event => setQuery(event.target.value)}/></label>
-        <label>Сегмент <select value={segment} onChange={event => {
-          setSegment(event.target.value as typeof segment)
-          setOffset(0)
-          setPatient('')
-        }}><option value="">Все пациенты</option>{Object.entries(segmentNames).map(([key, text]) => <option key={key} value={key}>{text}</option>)}</select></label>
-        <button className="primary">Найти</button>
-        {(search || segment) && <button type="button" onClick={() => {
-          setQuery(''); setSearch(''); setSegment(''); setOffset(0); setPatient('')
-        }}>Сбросить фильтры</button>}
-      </form>
-      <Content value={value}>{data => <>
-        {data.snapshot
-          ? <p>Найдено {number.format(data.total)} · Срез от {date(data.snapshot.as_of_date)}</p>
-          : <p>Дождитесь публикации среза после <a href="#imports">импорта</a>.</p>}
-        {segment && <p className="notice">{segmentNames[segment]} · {segmentConditions[segment]}</p>}
-        <Table headings={['Пациент', 'Первый визит', 'Последний визит', 'Визиты', 'Сегменты']} numeric={[3]} rows={data.items.map(item => ({
-          key: item.patient_id,
-          cells: [<button className="link" aria-expanded={patient === item.patient_id} onClick={() => setPatient(patient === item.patient_id ? '' : item.patient_id)}>
-            {[item.surname, item.given_name].filter(Boolean).join(' ') || 'Карточка пациента'}
-          </button>, date(item.first_visit_date), date(item.last_visit_date), item.frequency, item.memberships.map(entry => segmentNames[entry.segment_id]).join(', ') || '—'],
-        }))}/>
-        <Pages offset={offset} total={data.total} change={next => { setOffset(next); setPatient('') }}/>
-      </>}</Content>
-    </Panel>
-    {!initialPatient && patient && <PatientHistory key={patient} id={patient} canEdit={canEdit}/>}
+  if (patient) return <>
+    <a className="patient-back" href="#patients">К списку пациентов</a>
+    <PatientHistory key={patient} id={patient} canEdit={canEdit}/>
   </>
+  return <Panel title="Список пациентов">
+    <form className="actions filterbar patient-filters" onSubmit={event => {
+      event.preventDefault()
+      setSearch(query.trim())
+      setOffset(0)
+    }}>
+      <label>Имя или фамилия <input type="search" name="patient" autoComplete="off" maxLength={120} value={query} onChange={event => setQuery(event.target.value)}/></label>
+      <label>Сегмент <select value={segment} onChange={event => {
+        setSegment(event.target.value as typeof segment)
+        setOffset(0)
+      }}><option value="">Все пациенты</option>{Object.entries(segmentNames).map(([key, text]) => <option key={key} value={key}>{text}</option>)}</select></label>
+      <button className="primary">Найти</button>
+      {(search || segment) && <button type="button" onClick={() => {
+        setQuery(''); setSearch(''); setSegment(''); setOffset(0)
+      }}>Сбросить фильтры</button>}
+    </form>
+    <Content value={value}>{data => <>
+      {data.snapshot
+        ? <p>Найдено {number.format(data.total)} · Срез от {date(data.snapshot.as_of_date)}</p>
+        : <p>Дождитесь публикации среза после <a href="#imports">импорта</a>.</p>}
+      {segment && <p className="notice">{segmentNames[segment]} · {segmentConditions[segment]}</p>}
+      <Table headings={['Пациент', 'Первый визит', 'Последний визит', 'Визиты', 'Сегменты']} numeric={[3]} rows={data.items.map(item => ({
+        key: item.patient_id,
+        cells: [<a className="patient-link" href={patientLink(item.patient_id)}>
+          {[item.surname, item.given_name].filter(Boolean).join(' ') || 'Карточка пациента'}
+        </a>, date(item.first_visit_date), date(item.last_visit_date), item.frequency, item.memberships.map(entry => segmentNames[entry.segment_id]).join(', ') || '—'],
+      }))}/>
+      <Pages offset={offset} total={data.total} change={setOffset}/>
+    </>}</Content>
+  </Panel>
 }
