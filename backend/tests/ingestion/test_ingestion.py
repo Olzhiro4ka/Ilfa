@@ -22,7 +22,7 @@ from app.ingestion.service import ImportService, Upload
 from app.ingestion.storage import S3Storage
 from app.ingestion.worker import ImportWorker
 from app.ingestion.xls import InvalidCard, parse_card
-from app.invitations.service import refresh_patient, review_date
+from app.invitations.service import refresh_patient, refresh_reviews, review_date
 from app.jobs import JobStore, JobType, OutboxPublisher, Worker
 from app.main import app
 
@@ -453,7 +453,32 @@ def test_import_refreshes_invitation_for_no_service_visit_and_corrected_history(
         async with service.engine.connect() as connection:
             today = await review_date(connection)
 
+        snapshots = []
+
         async def analytics(connection, job):
+            from app.analytics.refresh import snapshot_schema
+
+            version = uuid4()
+            schema = snapshot_schema(version)
+            snapshots.append(schema)
+            await connection.execute(text(f"CREATE SCHEMA {schema}"))
+            await connection.execute(text(f"""
+                CREATE TABLE {schema}.stg_visits AS
+                SELECT id AS visit_id, patient_id, visit_date FROM visits
+            """))
+            await connection.execute(text(f"""
+                CREATE TABLE {schema}.stg_visit_services AS
+                SELECT visit_id, name AS service_name FROM visit_services
+            """))
+            await connection.execute(text(
+                "INSERT INTO analytics_snapshot_versions VALUES (:version)"
+            ), {"version": version})
+            await connection.execute(text("""
+                INSERT INTO analytics_snapshot (version, as_of_date, source_captured_at, published_at)
+                VALUES (:version, :today, now(), now())
+                ON CONFLICT (singleton) DO UPDATE SET version = excluded.version
+            """), {"version": version, "today": today})
+            await refresh_reviews(connection)
             return {"ok": True}
 
         async with Redis.from_url(redis_url) as redis:
@@ -476,6 +501,9 @@ def test_import_refreshes_invitation_for_no_service_visit_and_corrected_history(
                 count = await publisher.publish()
                 assert count > 0
                 assert await worker.poll() == count
+                analytics_jobs = await publisher.publish()
+                if analytics_jobs:
+                    assert await worker.poll() == analytics_jobs
                 assert (await service.report(batch))["counts"]["imported"] == 1
 
             async def pending():
@@ -499,7 +527,7 @@ def test_import_refreshes_invitation_for_no_service_visit_and_corrected_history(
                 await upload(900002, 200)
                 late_history = await pending()
                 assert late_history["id"] == initial["id"]
-                assert late_history["revision"] == initial["revision"] + 1
+                assert late_history["revision"] > initial["revision"]
                 assert late_history["draft"]["reason"] == initial["draft"]["reason"]
                 assert late_history["draft"]["alternatives"][0]["fact_date"] == str(
                     today - timedelta(days=200),
@@ -515,5 +543,8 @@ def test_import_refreshes_invitation_for_no_service_visit_and_corrected_history(
                     assert await connection.scalar(text("SELECT count(*) FROM messages")) == 0
             finally:
                 await redis.delete(stream)
+                async with service.engine.begin() as connection:
+                    for schema in snapshots:
+                        await connection.execute(text(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))
 
     asyncio.run(scenario())

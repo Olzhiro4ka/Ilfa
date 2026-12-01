@@ -125,6 +125,15 @@ def integration(monkeypatch):
                     },
                 )
 
+            await connection.execute(text(f"""
+                CREATE TABLE {snapshot}.stg_visits AS
+                SELECT id AS visit_id, patient_id, visit_date FROM visits
+            """))
+            await connection.execute(text(f"""
+                CREATE TABLE {snapshot}.stg_visit_services AS
+                SELECT visit_id, name AS service_name FROM visit_services
+            """))
+
     async def test_connection():
         async with db.begin() as connection:
             yield connection

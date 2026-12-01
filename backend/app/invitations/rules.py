@@ -107,7 +107,7 @@ class Facts:
     consumed: frozenset[str]
 
 
-def due_candidates(facts: Facts) -> list[Candidate]:
+def candidates_for(facts: Facts) -> list[Candidate]:
     candidates = []
     for kind in RULES:
         if kind in facts.plans:
@@ -125,7 +125,11 @@ def due_candidates(facts: Facts) -> list[Candidate]:
             "general", "Последний состоявшийся визит",
             visit_date, visit_date + DEMO_INTERVAL, visit_id,
         ))
-    return [candidate for candidate in candidates
+    return candidates
+
+
+def due_candidates(facts: Facts) -> list[Candidate]:
+    return [candidate for candidate in candidates_for(facts)
             if candidate.due_date <= facts.today and candidate.key not in facts.consumed]
 
 

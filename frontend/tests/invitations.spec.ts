@@ -3,6 +3,7 @@ import { expect, test } from '@playwright/test'
 import type { Schema } from '../src/api'
 
 const live = Boolean(process.env.ILFA_A10_URL)
+const editedText = 'Здравствуйте! Предлагаем согласовать удобное время визита.'
 const moment = '2026-11-24T10:00:00Z'
 const taskFixture = (index: number): Schema<'Invitation'> => ({
   id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
@@ -40,6 +41,11 @@ test('очередь, прямая ссылка, конфликт версии �
     const reply = (json: unknown, status = 200) => route.fulfill({ status, json })
     if (path === 'session') return reply({ role: 'operator', employee_id: 'local-operator', local_demo: true })
     if (path === 'overview') return reply({ snapshot: null })
+    if (path === `patients/${task.patient.id}`) return reply({
+      snapshot: null, surname: 'Учебный', given_name: 'Пациент', frequency: 1,
+      first_visit_date: '2026-01-03', last_visit_date: '2026-01-03', memberships: [], contacts: [],
+      visits: { items: [{ id: task.id, visit_date: '2026-01-03', services: [{ name: 'Осмотр', doctor: 'Учебный врач' }] }], total: 1 },
+    })
     if (path === 'segments') return reply({ snapshot: null, items: [] })
     if (path === 'invitations') {
       const archive = url.searchParams.get('status') === 'history'
@@ -59,9 +65,9 @@ test('очередь, прямая ссылка, конфликт версии �
         task = { ...task, revision: 2, text: 'Здравствуйте! Предлагаем обсудить дату планового визита.' }
         return reply({ error: { code: 'conflict', message: 'Черновик изменился. Проверьте актуальную версию.' } }, 409)
       }
-      expect(request.postDataJSON()).toEqual({ revision: 2 })
+      expect(request.postDataJSON()).toEqual({ revision: 2, text: editedText })
       task = {
-        ...task, can_approve: false, status: 'delivered',
+        ...task, text: editedText, can_approve: false, status: 'delivered',
         history: [...task.history, { status: 'accepted', occurred_at: moment, reason: null },
           { status: 'delivered', occurred_at: moment, reason: null }],
       }
@@ -80,7 +86,8 @@ test('очередь, прямая ссылка, конфликт версии �
   await page.reload()
   await expect(page.getByRole('heading', { name: 'Проверка приглашения' })).toBeFocused()
   await expect(page.getByText('Сведения о записи неизвестны')).toBeVisible()
-  await expect(page.getByText(task.text, { exact: true })).toBeVisible()
+  const editor = page.getByRole('textbox', { name: 'Черновик сообщения' })
+  await expect(editor).toHaveValue(task.text)
   const gallery = process.env.ILFA_SCREENSHOTS_DIR
   if (gallery) await mkdir(gallery, { recursive: true })
   for (const width of [1440, 1024, 390]) {
@@ -99,10 +106,16 @@ test('очередь, прямая ссылка, конфликт версии �
   await expect(approve).toHaveCount(0)
   const readsBeforeRefresh = reads
   await page.getByRole('button', { name: 'Загрузить актуальный черновик' }).click()
-  await expect(page.getByText(task.text, { exact: true })).toBeVisible()
+  await expect(editor).toHaveValue(task.text)
   expect(reads).toBeGreaterThan(readsBeforeRefresh)
+  await editor.fill(editedText)
+  await page.getByText('Карточка пациента', { exact: true }).click()
+  await expect(page.getByText('Недостаточно данных для оценки регулярности')).toBeVisible()
+  await page.getByText('Карточка пациента', { exact: true }).click()
+  await expect(editor).toHaveValue(editedText)
   await approve.click()
-  await expect(page.getByText('Принято провайдером', { exact: true })).toBeVisible()
+  await expect(page.getByText(editedText, { exact: true })).toBeVisible()
+  await expect(page.getByText('Принято провайдером', { exact: true }).first()).toBeVisible()
   await expect(page.getByText('Доставлено', { exact: true }).first()).toBeVisible()
   expect(attempts).toBe(2)
   await page.getByRole('link', { name: 'К очереди приглашений' }).click()
@@ -124,16 +137,56 @@ test('приглашение проходит проверку и демо-до�
   await page.getByRole('link', { name: patient!, exact: true }).click()
   const directLink = page.url()
   await expect(page.getByRole('heading', { name: 'Проверка приглашения' })).toBeVisible()
-  await expect(page.getByText('Действует', { exact: true })).toBeVisible()
+  await expect(page.getByText('Действует', { exact: true }).first()).toBeVisible()
   await expect(page.getByText('Принято провайдером', { exact: true })).toHaveCount(0)
   await page.getByText('Версии правила и блоков').click()
   await expect(page.getByText(/версия \d+/).first()).toBeVisible()
   await page.getByRole('button', { name: 'Утвердить и отправить' }).click()
-  const history = page.getByRole('list').filter({ has: page.locator('time') })
-  const outcome = history.getByText(/^(Доставлено|Ошибка отправки|Результат неизвестен)$/)
+  const history = page.locator('.invitation-list').filter({ has: page.locator('time') })
+  const outcome = history.getByText(/^(Доставлено|Ошибка отправки|Статус неизвестен)$/)
   await expect(outcome).toBeVisible()
   const status = await outcome.innerText()
   await page.goto(directLink)
   await expect(history.getByText(status, { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Утвердить и отправить' })).toHaveCount(0)
+})
+
+test('импортированный визит открывается из поиска и очереди, правки доходят до демо-доставки', async ({ page }) => {
+  const fixture = process.env.ILFA_CONTACT_XLS
+  test.skip(!live || !fixture, 'Требуются синтетический стенд и отдельный XLS.')
+  test.setTimeout(240_000)
+  await page.goto('/#imports')
+  await page.getByRole('button', { name: 'Войти', exact: true }).click()
+  await page.getByLabel('Файлы XLS').setInputFiles(fixture!)
+  await page.getByRole('button', { name: 'Загрузить и запустить импорт' }).click()
+  await expect(page.getByRole('heading', { name: 'Состояние пачки' }).locator('..').getByText('Готово', { exact: true }))
+    .toBeVisible({ timeout: 180_000 })
+
+  await page.getByRole('link', { name: 'Пациенты и сегменты', exact: true }).click()
+  const surname = process.env.ILFA_CONTACT_SURNAME ?? 'Контактный'
+  await page.getByRole('searchbox', { name: 'Имя или фамилия' }).fill(surname.slice(1))
+  await page.getByRole('button', { name: 'Найти', exact: true }).click()
+  const patient = page.getByRole('button', { name: `${surname} Пациент`, exact: true })
+  await patient.click({ timeout: 60_000 })
+  const name = await patient.innerText()
+  await expect(page.getByText('Недостаточно данных для оценки регулярности')).toBeVisible()
+  await page.locator('.visit-timeline summary').click()
+  await expect(page.getByText('Осмотр · Демо врач')).toBeVisible()
+  page.once('dialog', dialog => dialog.accept())
+  await page.getByRole('button', { name: 'Зафиксировать согласие', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Зафиксировать отзыв согласия' })).toBeVisible()
+
+  await page.getByRole('link', { name: 'Обзор', exact: true }).click()
+  await page.getByRole('link', { name, exact: true }).click()
+  const editor = page.getByRole('textbox', { name: 'Черновик сообщения' })
+  await editor.fill(editedText)
+  await page.getByText('Карточка пациента', { exact: true }).click()
+  await expect(page.getByText('Недостаточно данных для оценки регулярности')).toBeVisible()
+  await expect(editor).toHaveValue(editedText)
+  await page.getByRole('button', { name: 'Утвердить и отправить' }).click()
+  await expect(page.getByText(editedText, { exact: true })).toBeVisible()
+  const outcome = page.getByRole('heading', { name: 'История задачи и демо-доставки' }).locator('..')
+  await expect(outcome.getByRole('listitem').filter({
+    hasText: /^(Принято провайдером|Доставлено|Ошибка отправки|Статус неизвестен)/,
+  }).first()).toBeVisible()
 })

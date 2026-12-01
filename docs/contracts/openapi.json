@@ -1165,6 +1165,20 @@
             "minimum": 1.0,
             "title": "Revision",
             "type": "integer"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "minLength": 1,
+                "pattern": "^[^\\x00]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
           }
         },
         "required": [
@@ -1891,6 +1905,40 @@
         "title": "Page[InvitationReview]",
         "type": "object"
       },
+      "Page_PatientVisit_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PatientVisit"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "exclusiveMinimum": 0.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "minimum": 0.0,
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "Page[PatientVisit]",
+        "type": "object"
+      },
       "Page_Progress_": {
         "properties": {
           "items": {
@@ -1920,40 +1968,6 @@
           "offset"
         ],
         "title": "Page[Progress]",
-        "type": "object"
-      },
-      "Page_VisitSummary_": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/VisitSummary"
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "limit": {
-            "exclusiveMinimum": 0.0,
-            "title": "Limit",
-            "type": "integer"
-          },
-          "offset": {
-            "minimum": 0.0,
-            "title": "Offset",
-            "type": "integer"
-          },
-          "total": {
-            "minimum": 0.0,
-            "title": "Total",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "items",
-          "total",
-          "limit",
-          "offset"
-        ],
-        "title": "Page[VisitSummary]",
         "type": "object"
       },
       "PasswordChange": {
@@ -2049,6 +2063,51 @@
         "title": "Patient",
         "type": "object"
       },
+      "PatientContact": {
+        "properties": {
+          "due_date": {
+            "format": "date",
+            "title": "Due Date",
+            "type": "string"
+          },
+          "fact_date": {
+            "format": "date",
+            "title": "Fact Date",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "rule_id": {
+            "title": "Rule Id",
+            "type": "string"
+          },
+          "rule_version": {
+            "title": "Rule Version",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule_id",
+          "rule_version",
+          "label",
+          "source",
+          "fact_date",
+          "due_date",
+          "status"
+        ],
+        "title": "PatientContact",
+        "type": "object"
+      },
       "PatientDetail": {
         "properties": {
           "consent_updated_at": {
@@ -2063,6 +2122,13 @@
             ],
             "title": "Consent Updated At"
           },
+          "contacts": {
+            "items": {
+              "$ref": "#/components/schemas/PatientContact"
+            },
+            "title": "Contacts",
+            "type": "array"
+          },
           "first_visit_date": {
             "format": "date",
             "title": "First Visit Date",
@@ -2075,6 +2141,10 @@
           "given_name": {
             "title": "Given Name",
             "type": "string"
+          },
+          "interval_visit_days": {
+            "title": "Interval Visit Days",
+            "type": "integer"
           },
           "last_visit_date": {
             "format": "date",
@@ -2138,8 +2208,19 @@
             "title": "Surname",
             "type": "string"
           },
+          "typical_interval_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Typical Interval Days"
+          },
           "visits": {
-            "$ref": "#/components/schemas/Page_VisitSummary_"
+            "$ref": "#/components/schemas/Page_PatientVisit_"
           }
         },
         "required": [
@@ -2154,9 +2235,37 @@
           "possible_unfinished_stage",
           "memberships",
           "snapshot",
-          "visits"
+          "visits",
+          "typical_interval_days",
+          "interval_visit_days",
+          "contacts"
         ],
         "title": "PatientDetail",
+        "type": "object"
+      },
+      "PatientService": {
+        "properties": {
+          "doctor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doctor"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "doctor"
+        ],
+        "title": "PatientService",
         "type": "object"
       },
       "PatientTools": {
@@ -2199,6 +2308,47 @@
           "draft_reason"
         ],
         "title": "PatientTools",
+        "type": "object"
+      },
+      "PatientVisit": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "revenue": {
+            "anyOf": [
+              {
+                "pattern": "^-?[0-9]+\\.[0-9]{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revenue"
+          },
+          "services": {
+            "items": {
+              "$ref": "#/components/schemas/PatientService"
+            },
+            "title": "Services",
+            "type": "array"
+          },
+          "visit_date": {
+            "format": "date",
+            "title": "Visit Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "visit_date",
+          "revenue",
+          "services"
+        ],
+        "title": "PatientVisit",
         "type": "object"
       },
       "Patients": {
@@ -2789,39 +2939,6 @@
           "temporary_password"
         ],
         "title": "TemporaryPassword",
-        "type": "object"
-      },
-      "VisitSummary": {
-        "properties": {
-          "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
-          },
-          "revenue": {
-            "anyOf": [
-              {
-                "pattern": "^-?[0-9]+\\.[0-9]{2}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Revenue"
-          },
-          "visit_date": {
-            "format": "date",
-            "title": "Visit Date",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "visit_date",
-          "revenue"
-        ],
-        "title": "VisitSummary",
         "type": "object"
       }
     }

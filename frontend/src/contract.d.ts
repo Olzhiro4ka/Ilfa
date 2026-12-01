@@ -1251,6 +1251,8 @@ export interface components {
         InvitationApproval: {
             /** Revision */
             revision: number;
+            /** Text */
+            text?: string | null;
         };
         /** InvitationApproved */
         InvitationApproved: {
@@ -1548,10 +1550,10 @@ export interface components {
             /** Total */
             total: number;
         };
-        /** Page[Progress] */
-        Page_Progress_: {
+        /** Page[PatientVisit] */
+        Page_PatientVisit_: {
             /** Items */
-            items: components["schemas"]["Progress"][];
+            items: components["schemas"]["PatientVisit"][];
             /** Limit */
             limit: number;
             /** Offset */
@@ -1559,10 +1561,10 @@ export interface components {
             /** Total */
             total: number;
         };
-        /** Page[VisitSummary] */
-        Page_VisitSummary_: {
+        /** Page[Progress] */
+        Page_Progress_: {
             /** Items */
-            items: components["schemas"]["VisitSummary"][];
+            items: components["schemas"]["Progress"][];
             /** Limit */
             limit: number;
             /** Offset */
@@ -1609,10 +1611,35 @@ export interface components {
             /** Surname */
             surname: string;
         };
+        /** PatientContact */
+        PatientContact: {
+            /**
+             * Due Date
+             * Format: date
+             */
+            due_date: string;
+            /**
+             * Fact Date
+             * Format: date
+             */
+            fact_date: string;
+            /** Label */
+            label: string;
+            /** Rule Id */
+            rule_id: string;
+            /** Rule Version */
+            rule_version: number;
+            /** Source */
+            source: string;
+            /** Status */
+            status: string;
+        };
         /** PatientDetail */
         PatientDetail: {
             /** Consent Updated At */
             consent_updated_at?: string | null;
+            /** Contacts */
+            contacts: components["schemas"]["PatientContact"][];
             /**
              * First Visit Date
              * Format: date
@@ -1622,6 +1649,8 @@ export interface components {
             frequency: number;
             /** Given Name */
             given_name: string;
+            /** Interval Visit Days */
+            interval_visit_days: number;
             /**
              * Last Visit Date
              * Format: date
@@ -1645,7 +1674,16 @@ export interface components {
             snapshot: components["schemas"]["Snapshot"] | null;
             /** Surname */
             surname: string;
-            visits: components["schemas"]["Page_VisitSummary_"];
+            /** Typical Interval Days */
+            typical_interval_days: number | null;
+            visits: components["schemas"]["Page_PatientVisit_"];
+        };
+        /** PatientService */
+        PatientService: {
+            /** Doctor */
+            doctor: string | null;
+            /** Name */
+            name: string;
         };
         /** PatientTools */
         PatientTools: {
@@ -1653,6 +1691,23 @@ export interface components {
             /** Draft Reason */
             draft_reason: string | null;
             prediction: components["schemas"]["ReturnPrediction"] | null;
+        };
+        /** PatientVisit */
+        PatientVisit: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Revenue */
+            revenue: string | null;
+            /** Services */
+            services: components["schemas"]["PatientService"][];
+            /**
+             * Visit Date
+             * Format: date
+             */
+            visit_date: string;
         };
         /** Patients */
         Patients: {
@@ -1903,21 +1958,6 @@ export interface components {
             id: string;
             /** Temporary Password */
             temporary_password: string;
-        };
-        /** VisitSummary */
-        VisitSummary: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /** Revenue */
-            revenue: string | null;
-            /**
-             * Visit Date
-             * Format: date
-             */
-            visit_date: string;
         };
     };
     responses: never;

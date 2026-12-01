@@ -22,4 +22,8 @@ for index in range(24):
 writer["create"](
     "return.xls", 920000, today.strftime("%d.%m.%Y"), []
 )
+writer["create"](
+    "contact.xls", 920001, (today - timedelta(days=181)).strftime("%d.%m.%Y"),
+    [("Осмотр", "Демо врач", 1, 1200, 1200)], surname="Контактный",
+)
 print(f"Synthetic data: 24 old first visits, return visit {today}; snapshot uses current date.")

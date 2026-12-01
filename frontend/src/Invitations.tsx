@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError, type Schema } from './api'
-import { ClinicalTools } from './Analytics'
+import { PatientHistory } from './Analytics'
 import {
   announceSuccess, Content, date, Empty, number, Pages, Panel, poll, Problem, time, useResource,
 } from './ui'
@@ -53,7 +53,7 @@ export function InvitationQueue({ archive, selected }: { archive: boolean; selec
         ? <ul className="invitation-list" role="list">{data.items.map(task => <li key={task.id}>
           <div>
             <a href={taskLink(task.id, archive)} aria-current={selected === task.id ? "true" : undefined}><strong>{task.patient.display_name || 'Карточка пациента'}</strong></a>
-            <p>{task.reason.label} · {date(task.reason.fact_date)}</p>
+            <p>{task.reason.label} · с {date(task.reason.due_date)}</p>
           </div>
           {(archive || !task.can_approve) && <span className="status" data-warning={task.status === 'pending'}>
             {task.status === 'pending' ? 'Нужна ручная проверка' : statuses[task.status]}
@@ -77,6 +77,7 @@ export function InvitationDetail(props: { id: string; archive: boolean; producti
 function InvitationReview({ id, archive, reload, production }: { id: string; archive: boolean; reload: () => void; production?: boolean }) {
   const [failure, setFailure] = useState<unknown>()
   const [busy, setBusy] = useState(false)
+  const [edit, setEdit] = useState<{ revision: number; text: string }>()
   const [approved, setApproved] = useState<Invitation>()
   const title = useRef<HTMLHeadingElement>(null)
   const load = useCallback((signal: AbortSignal) => api('/api/v1/invitations/{invitation_id}', 'get', {
@@ -91,7 +92,10 @@ function InvitationReview({ id, archive, reload, production }: { id: string; arc
     setFailure(undefined)
     try {
       const result = await api('/api/v1/invitations/{invitation_id}/approve', 'post', {
-        params: { invitation_id: id }, body: { revision: task.revision },
+        params: { invitation_id: id }, body: {
+          revision: task.revision,
+          ...(edit?.revision === task.revision && edit.text !== task.text ? { text: edit.text } : {}),
+        },
       })
       setApproved(result)
       title.current?.focus()
@@ -109,10 +113,10 @@ function InvitationReview({ id, archive, reload, production }: { id: string; arc
     <h2 ref={title} tabIndex={-1} id="invitation-title">Проверка приглашения</h2>
     <Content value={value}>{data => {
       const task = data.status === 'pending' ? approved ?? data : data
+      const draft = edit?.revision === task.revision ? edit.text : task.text
       return <>
         <div className="invitation-toolbar">
-          <div><h3 className="invitation-patient">{task.patient.display_name || 'Карточка пациента'}</h3>
-            <a href={`#patients?patient=${encodeURIComponent(task.patient.id)}`}>Карточка пациента</a></div>
+          <h3 className="invitation-patient">{task.patient.display_name || 'Карточка пациента'}</h3>
           <span className="status" data-warning={['failed', 'stopped', 'unknown'].includes(task.status)}>{statuses[task.status]}</span>
         </div>
         <div className="invitation-detail">
@@ -130,13 +134,19 @@ function InvitationReview({ id, archive, reload, production }: { id: string; arc
             {task.alternatives.length > 0 && <details>
               <summary>Другие поводы · {number.format(task.alternatives.length)}</summary>
               <ul className="workflow">{task.alternatives.map(reason => <li key={`${reason.rule_id}/${reason.fact_date}/${reason.due_date}`}>
-                {reason.label} · {date(reason.fact_date)} · {reason.source}
+                {reason.label} · с {date(reason.due_date)} · {reason.source}
               </li>)}</ul>
             </details>}
+            <PatientHistory id={task.patient.id} canEdit={false} compact/>
           </div>
           <div>
             <h3>Текст приглашения</h3>
-            <p className="message-text">{task.text}</p>
+            {task.status === 'pending'
+              ? <label className="invitation-editor">Черновик сообщения
+                <textarea rows={8} maxLength={2000} value={draft} disabled={busy}
+                  onChange={event => setEdit({ revision: task.revision, text: event.target.value })}/>
+              </label>
+              : <p className="message-text">{task.text}</p>}
             <p className="muted">{production ? 'Канал доставки не настроен' : 'Канал · Демо-провайдер'}</p>
             <details>
               <summary>Версии правила и блоков</summary>
@@ -151,15 +161,11 @@ function InvitationReview({ id, archive, reload, production }: { id: string; arc
             {conflict
               ? <button onClick={reload}>Загрузить актуальный черновик</button>
               : task.status === 'pending' && task.can_approve && <button className="primary invitation-approve"
-                disabled={busy || value.loading || !!value.error} onClick={() => void approve(task)}>
+                disabled={busy || value.loading || !!value.error || !draft.trim()} onClick={() => void approve(task)}>
                 {busy ? 'Утверждение…' : production ? 'Утвердить' : 'Утвердить и отправить'}
               </button>}
           </div>
         </div>
-        <details className="invitation-prediction">
-          <summary>Отдельно · прогноз CatBoost</summary>
-          <ClinicalTools id={task.patient.id} showDraft={false}/>
-        </details>
         <h3>{production ? 'История задачи' : 'История задачи и демо-доставки'}</h3>
         {task.history.length
           ? <ol className="invitation-list" role="list">{task.history.map((event, index) => <li key={`${event.status}/${event.occurred_at}/${index}`}>

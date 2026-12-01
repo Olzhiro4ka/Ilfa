@@ -186,7 +186,7 @@ export function ClinicalTools({ id, showDraft = true }: { id: string; showDraft?
   </section>
 }
 
-function PatientHistory({ id, canEdit }: { id: string; canEdit: boolean }) {
+export function PatientHistory({ id, canEdit, compact = false }: { id: string; canEdit: boolean; compact?: boolean }) {
   const [failure, setFailure] = useState<unknown>()
   const [busy, setBusy] = useState(false)
   const [offset, setOffset] = useState(0)
@@ -194,35 +194,77 @@ function PatientHistory({ id, canEdit }: { id: string; canEdit: boolean }) {
     params: { patient_id: id }, query: { limit: pageSize, offset }, signal,
   }), [id, offset])
   const value = useResource(load, poll)
-  return <Panel title="Карточка пациента"><Content value={value}>{data => <>
-    <h3 className="patient-name">{data.surname} {data.given_name}</h3>
-    <p className="muted">Срез от {date(data.snapshot?.as_of_date)}</p>
-    <dl className="facts"><div><dt>Согласие на связь</dt><dd>{data.messaging_consent == null
-      ? 'Нет записи' : data.messaging_consent ? 'Действует' : 'Отозвано'}</dd></div>
-      <div><dt>Визиты в срезе</dt><dd>{data.frequency}</dd></div>
-      <div><dt>Известные начисления в срезе</dt><dd>{money(data.monetary)}</dd></div></dl>
-    {canEdit && <button disabled={busy} onClick={async () => {
-      const granted = !data.messaging_consent
-      if (!window.confirm(granted ? 'Зафиксировать полученное согласие на связь?' : 'Зафиксировать отзыв согласия на связь?')) return
-      setBusy(true)
-      setFailure(undefined)
-      try {
-        await api('/api/v1/patients/{patient_id}/messaging-consent', 'put', { params: { patient_id: id }, body: { granted, expected_updated_at: data.consent_updated_at ?? null } })
-        value.refresh()
-      } catch (error) { setFailure(error); value.refresh() } finally { setBusy(false) }
-    }}>{data.messaging_consent ? 'Зафиксировать отзыв согласия' : 'Зафиксировать согласие'}</button>}
-    <Problem error={failure}/>
-    {canEdit && <ClinicalTools key={`${id}/${data.consent_updated_at ?? ''}/${data.snapshot?.version ?? ''}`} id={id}/>}
-    <h3>Причины попадания в сегменты</h3>
-    <Table headings={['Сегмент', 'Причина']} rows={data.memberships.map(item => ({
-      key: item.segment_id, cells: [segmentNames[item.segment_id], reasons[item.reason_code] ?? item.reason_code],
-    }))}/>
-    <h3>История визитов</h3>
-    <Table headings={['Дата визита', 'Выручка']} numeric={[1]} rows={data.visits.items.map(item => ({
-      key: item.id, cells: [date(item.visit_date), item.revenue == null ? 'Неизвестна' : money(item.revenue)],
-    }))}/>
-    <Pages offset={offset} total={data.visits.total} change={setOffset}/>
-  </>}</Content></Panel>
+  const card = <Content value={value}>{data => {
+    const visits = data.visits.items ?? []
+    const firstVisit = date(data.first_visit_date)
+    const lastVisit = date(data.last_visit_date)
+    const next = data.contacts?.find(contact => contact.status === 'В очереди на проверку')
+      ?? data.contacts?.find(contact => contact.due_date >= (data.snapshot?.as_of_date ?? ''))
+      ?? data.contacts?.[0]
+    const chronology = (entries: typeof visits) => <ol className="visit-timeline">
+      {entries.map(visit => <li key={visit.id}><details>
+        <summary><time dateTime={visit.visit_date}>{date(visit.visit_date)}</time>
+          {' · '}{visit.services?.[0]?.name ?? 'Услуги не указаны'}
+          {(visit.services?.length ?? 0) > 1 && ` и ещё ${visit.services.length - 1}`}
+          <small className="muted"> · Начисления {visit.revenue == null ? 'неизвестны' : money(visit.revenue)}</small>
+        </summary>
+        {visit.services?.length > 0 && <ul>{visit.services.map((service, index) =>
+          <li key={index}>{service.name}{service.doctor && ` · ${service.doctor}`}</li>
+        )}</ul>}
+      </details></li>)}
+    </ol>
+    const fullCard = <>
+      <h3 className="patient-name">{data.surname} {data.given_name}</h3>
+      <p className="muted">Срез от {date(data.snapshot?.as_of_date)}</p>
+      <dl className="facts"><div><dt>Согласие на связь</dt><dd>{data.messaging_consent == null
+        ? 'Нет записи' : data.messaging_consent ? 'Действует' : 'Отозвано'}</dd></div>
+        <div><dt>Последний визит</dt><dd>{lastVisit}</dd></div>
+        <div><dt>Визиты за период</dt><dd>{data.frequency} · {firstVisit}{firstVisit === lastVisit ? '' : ` — ${lastVisit}`}</dd></div>
+        <div><dt>Типичный интервал между датами визитов</dt><dd>{data.typical_interval_days == null
+          ? 'Недостаточно данных для оценки регулярности'
+          : `Медиана ${data.typical_interval_days} дн. · ${data.interval_visit_days} разных дат визита`}</dd></div>
+        {next && <>
+          <div><dt>Плановый контакт</dt><dd>{next.label} · {date(next.due_date)}</dd></div>
+          <div><dt>Статус контакта</dt><dd>{next.status}</dd></div>
+        </>}</dl>
+      <h4>Поводы для контакта</h4>
+      <ul className="workflow">
+        {data.contacts?.map(contact => <li key={contact.rule_id}>
+          <strong>{contact.label} · {date(contact.due_date)}</strong>
+          <div>{contact.source} · {date(contact.fact_date)}. {contact.status}.</div>
+          {contact.rule_id === 'last-visit' && <div>Дата по правилу клиники. Сверьте, не было ли визита после даты среза.</div>}
+        </li>)}
+        <li><strong>Контроль после имплантации · ручная проверка</strong>
+          <div>Сверьте этап имплантации, назначенный срок и состоявшийся контроль. В выгрузке есть услуги, а этап и контроль отдельно не отмечены.</div></li>
+        <li><strong>Обсуждение комплексного лечения · ручная проверка</strong>
+          <div>{data.possible_unfinished_stage ? 'По справочнику услуг есть возможный незавершённый этап. Сверьте его с планом лечения.' : 'Подтверждённый план комплексного лечения в XLS отсутствует.'}</div></li>
+      </ul>
+      {canEdit && <button disabled={busy} onClick={async () => {
+        const granted = !data.messaging_consent
+        if (!window.confirm(granted ? 'Зафиксировать полученное согласие на связь?' : 'Зафиксировать отзыв согласия на связь?')) return
+        setBusy(true)
+        setFailure(undefined)
+        try {
+          await api('/api/v1/patients/{patient_id}/messaging-consent', 'put', { params: { patient_id: id }, body: { granted, expected_updated_at: data.consent_updated_at ?? null } })
+          value.refresh()
+        } catch (error) { setFailure(error); value.refresh() } finally { setBusy(false) }
+      }}>{data.messaging_consent ? 'Зафиксировать отзыв согласия' : 'Зафиксировать согласие'}</button>}
+      <Problem error={failure}/>
+      <ClinicalTools key={`${id}/${data.consent_updated_at ?? ''}/${data.snapshot?.version ?? ''}`} id={id} showDraft={!compact}/>
+      <h3>Причины попадания в сегменты</h3>
+      <Table headings={['Сегмент', 'Причина']} rows={data.memberships.map(item => ({
+        key: item.segment_id, cells: [segmentNames[item.segment_id], reasons[item.reason_code] ?? item.reason_code],
+      }))}/>
+      <h3>История визитов</h3>
+      {chronology(visits)}
+      <Pages offset={offset} total={data.visits.total} change={setOffset}/>
+    </>
+    return compact ? <>
+      {offset === 0 && <><h3>Последние визиты</h3>{chronology(visits.slice(0, 3))}</>}
+      <details className="invitation-prediction"><summary>Карточка пациента</summary>{fullCard}</details>
+    </> : fullCard
+  }}</Content>
+  return compact ? card : <Panel title="Карточка пациента">{card}</Panel>
 }
 const reasons: Record<string, string> = {
   FIRST_VISIT_WITHIN_30_DAYS: 'Первый визит за последние 30 дней',
@@ -273,11 +315,11 @@ export function Patients({ canEdit, initialPatient }: { canEdit: boolean; initia
           ? <p>Найдено {number.format(data.total)} · Срез от {date(data.snapshot.as_of_date)}</p>
           : <p>Дождитесь публикации среза после <a href="#imports">импорта</a>.</p>}
         {segment && <p className="notice">{segmentNames[segment]} · {segmentConditions[segment]}</p>}
-        <Table headings={['Пациент', 'Последний визит', 'Визиты', 'Сегменты']} numeric={[2]} rows={data.items.map(item => ({
+        <Table headings={['Пациент', 'Первый визит', 'Последний визит', 'Визиты', 'Сегменты']} numeric={[3]} rows={data.items.map(item => ({
           key: item.patient_id,
           cells: [<button className="link" aria-expanded={patient === item.patient_id} onClick={() => setPatient(patient === item.patient_id ? '' : item.patient_id)}>
             {[item.surname, item.given_name].filter(Boolean).join(' ') || 'Карточка пациента'}
-          </button>, date(item.last_visit_date), item.frequency, item.memberships.map(entry => segmentNames[entry.segment_id]).join(', ') || '—'],
+          </button>, date(item.first_visit_date), date(item.last_visit_date), item.frequency, item.memberships.map(entry => segmentNames[entry.segment_id]).join(', ') || '—'],
         }))}/>
         <Pages offset={offset} total={data.total} change={next => { setOffset(next); setPatient('') }}/>
       </>}</Content>

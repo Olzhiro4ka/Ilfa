@@ -131,13 +131,13 @@ def test_review_conflict_replay_and_worker_revalidation(stand):
     async def prepare():
         async with stand.begin() as connection:
             patient = await add_patient(connection, 210)
-            await refresh_patient(connection, patient)
+            await refresh_patient(connection, patient, today=await review_date(connection))
             return patient
 
     async def receive_late_history(patient):
         async with stand.begin() as connection:
             await add_visit(connection, patient, 190)
-            await refresh_patient(connection, patient)
+            await refresh_patient(connection, patient, today=await review_date(connection))
 
     async def consent_version(patient):
         async with stand.connect() as connection:
@@ -216,11 +216,14 @@ def test_review_conflict_replay_and_worker_revalidation(stand):
 
         asyncio.run(prepare())
         to_send = only_pending(primary)
-        response = action(primary, to_send)
+        edited = "Здравствуйте! Предлагаем согласовать удобное время визита."
+        response = primary.post(
+            f"{PATH}/{to_send['id']}/approve", json={"revision": to_send["revision"], "text": edited},
+        )
         assert response.status_code == 202, response.text
         asyncio.run(drain(1))
         sent = primary.get(f"{PATH}/{to_send['id']}").json()
-        assert sent["text"] == to_send["text"]
+        assert sent["text"] == edited
         assert sent["status"] in {"delivered", "failed", "unknown"}
         assert any(entry["status"] == sent["status"] for entry in sent["history"])
         assert primary.get(PATH, params={"status": "history"}).json()["total"] == 2
@@ -247,7 +250,7 @@ def test_production_approval_without_delivery(stand, monkeypatch, tmp_path):
         async with stand.begin() as conn:
             assert await conn.scalar(text("SELECT count(*) FROM staff_accounts")) == 1
             patient = await add_patient(conn, 210)
-            await refresh_patient(conn, patient)
+            await refresh_patient(conn, patient, today=await review_date(conn))
             assert await conn.scalar(text("SELECT count(*) FROM invitation_reviews")) == 1
 
     asyncio.run(initialize())
@@ -342,7 +345,7 @@ def test_production_approval_without_delivery(stand, monkeypatch, tmp_path):
                 SELECT :stale, patient_id, 'pending', draft, 'stale'
                 FROM invitation_reviews WHERE id = :id RETURNING patient_id
             """), {"stale": stale, "id": item["id"]})
-            await refresh_patient(conn, patient)
+            await refresh_patient(conn, patient, today=await review_date(conn))
             assert await conn.scalar(text("""
                 SELECT status FROM invitation_reviews WHERE id = :stale
             """), {"stale": stale}) == "stopped"

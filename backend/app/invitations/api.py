@@ -4,7 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
@@ -78,6 +78,7 @@ class InvitationPage(BaseModel):
 
 class InvitationApproval(BaseModel):
     revision: int = Field(ge=1)
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000, pattern=r"^[^\x00]+$")] | None = None
 
 
 def present(row, history):
@@ -112,9 +113,10 @@ async def invitations(
         SELECT counted.total, page.* FROM counted
         LEFT JOIN LATERAL (
             SELECT * FROM filtered
-            ORDER BY updated_at DESC, id
+            ORDER BY CASE WHEN :active THEN draft -> 'reason' ->> 'due_date' END, updated_at DESC, id
             LIMIT :limit OFFSET :offset
-        ) AS page ON true ORDER BY page.updated_at DESC, page.id
+        ) AS page ON true ORDER BY CASE WHEN :active THEN page.draft -> 'reason' ->> 'due_date' END,
+            page.updated_at DESC, page.id
     """), {"active": status == "active", "limit": limit, "offset": offset})).mappings().all()
     return InvitationPage(
         items=[present(row, []) for row in rows if row["id"] is not None],
@@ -152,7 +154,9 @@ async def invitation(invitation_id: UUID, connection: Conn):
 
 @router.post("/{invitation_id}/approve", response_model=Invitation, status_code=202)
 async def approve(invitation_id: UUID, body: InvitationApproval, request: Request, connection: Conn):
-    outcome = await service.approve(connection, invitation_id, body.revision, operator_identity(request))
+    outcome = await service.approve(
+        connection, invitation_id, body.revision, operator_identity(request), custom_text=body.text,
+    )
     if outcome == "approved":
         return await load(connection, invitation_id)
     if outcome == "missing":

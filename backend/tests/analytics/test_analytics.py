@@ -17,6 +17,7 @@ from app.analytics import refresh as analytics
 from app.analytics.api import connect
 from app.jobs import JobStore, JobType, RetryJob, enqueue
 from app.main import app
+from app.messaging.api import database as messaging_database
 
 PATIENT = UUID(int=100)
 OTHER = UUID(int=200)
@@ -87,12 +88,17 @@ def integration(monkeypatch):
         async with database.connect() as connection:
             yield connection
 
+    async def test_mutation():
+        async with database.begin() as connection:
+            yield connection
+
     asyncio.run(prepare())
     monkeypatch.setitem(app.dependency_overrides, connect, test_connection)
+    monkeypatch.setitem(app.dependency_overrides, messaging_database, test_mutation)
     token = "a" * 32
     monkeypatch.setenv("ILFA_PROXY_TOKEN", token)
     with TestClient(
-        app, headers={"Authorization": f"Bearer {token}", "X-Ilfa-Role": "operator"}
+        app, headers={"Authorization": f"Bearer {token}", "X-Ilfa-Role": "operator", "X-Ilfa-User": "operator-demo"}
     ) as api:
         yield database, api
     asyncio.run(cleanup())
@@ -135,6 +141,9 @@ def test_publication_segments_cohorts_and_failure(integration, monkeypatch):
     assert overview["ltv_cohorts"] == []
     detail = api.get(f"/api/v1/patients/{PATIENT}?limit=1").json()
     assert detail["visits"]["total"] == 2
+    assert detail["visits"]["items"][0]["services"] == [{"name": "Осмотр", "doctor": "Демо"}]
+    assert detail["typical_interval_days"] is None
+    assert detail["contacts"][0]["due_date"] == "2025-08-02"
     assert detail["possible_unfinished_stage"] is None
     assert detail["monetary"] == "20000.50"
     assert detail["memberships"] == [
@@ -142,7 +151,23 @@ def test_publication_segments_cohorts_and_failure(integration, monkeypatch):
         {"segment_id": "repeat_high_revenue", "reason_code": "REPEAT_AND_REVENUE_AT_LEAST_20000"},
     ]
 
+    monkeypatch.setenv("ILFA_PUBLIC_ORIGIN", "http://testserver")
+    consent = api.put(
+        f"/api/v1/patients/{PATIENT}/messaging-consent",
+        json={"granted": True}, headers={"Origin": "http://testserver"},
+    )
+    assert consent.status_code == 200, consent.text
+    assert api.get("/api/v1/invitations").json()["total"] == 0
     asyncio.run(publish("2025-10-15"))
+    due = api.get("/api/v1/invitations").json()
+    assert due["total"] == 1
+    assert due["items"][0]["reason"]["due_date"] == "2025-08-02"
+    asyncio.run(publish("2025-10-15"))
+    repeated = api.get("/api/v1/invitations").json()
+    assert repeated["total"] == 1
+    assert repeated["items"][0]["id"] == due["items"][0]["id"]
+    assert repeated["items"][0]["revision"] == due["items"][0]["revision"]
+
     absent = api.get("/api/v1/patients?segment_id=long_absent&limit=1").json()
     assert absent["total"] == 2
     overview = api.get("/api/v1/overview").json()

@@ -249,7 +249,7 @@ test('импорт XLS, кампания, события сообщения и �
     expect(after.returned_patients).toBe(1)
     await page.getByRole('link', { name: 'Пациенты и сегменты', exact: true }).click()
     await page.getByRole('button', { name: 'Тестовый Пациент', exact: true }).click()
-    await expect(page.getByRole('cell', { name: 'Неизвестна', exact: true })).toBeVisible()
+    await expect(page.getByText('Начисления неизвестны', { exact: false })).toBeVisible()
   }
 
 })
