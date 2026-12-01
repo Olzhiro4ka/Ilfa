@@ -4,8 +4,6 @@ x-backend: &backend
     context: ./infra/bootstrap
     dockerfile: ../../Dockerfile
     target: backend
-    args:
-      ILFA_BUILD_DEMO_RANKER: ${ILFA_BUILD_DEMO_RANKER:-1}
     additional_contexts:
       backend_src: ./backend
       analytics_src: ./analytics

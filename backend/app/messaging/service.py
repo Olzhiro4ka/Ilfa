@@ -12,12 +12,11 @@ from app.invitations.service import lock_patient, refresh_patient
 from app.jobs import Job, JobType
 from app.jobs.store import enqueue
 
-from .blocks import invitation
+from .blocks import INVITATION_TEMPLATE_VERSION, invitation
 from .provider import TRANSITIONS, DemoProvider, Provider, ProviderEvent, Status
 from .templates import active_template, render
 
 MIN_RECENCY_DAYS = 180
-INVITATION_TEMPLATE_VERSION = 1
 SCENARIO = "lapsed-first-visit"
 DEMO = {"provider": "demo", "is_demo": True}
 
@@ -91,16 +90,11 @@ async def candidates(connection: AsyncConnection, record: dict) -> tuple[dict, l
 
 def invitation_template(audience=()):
     selected = invitation()
-    if selected is None:
-        raise HTTPException(409, "Нет подходящего текста. Требуется ручная проверка")
     recipients = {}
     for row in audience:
         if row["assignment"] != "treatment":
             continue
-        configured = invitation(row["given_name"] or "")
-        if configured is None:
-            raise HTTPException(409, "Есть получатель без подходящего текста. Требуется ручная проверка")
-        recipients[str(row["patient_id"])] = configured
+        recipients[str(row["patient_id"])] = invitation(row["given_name"])
     return freeze_invitation_template(selected, recipients)
 
 

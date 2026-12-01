@@ -11,7 +11,7 @@ from starlette.concurrency import run_in_threadpool
 from app.analytics.api import Connection, published_snapshot, rows
 from app.analytics.refresh import snapshot_schema
 from app.core.auth import Role, production_enabled, require_role
-from app.messaging.blocks import invitation
+from app.messaging.blocks import INVITATION_TEMPLATE_VERSION, invitation
 from app.messaging.service import MIN_RECENCY_DAYS
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_role(Role.operator))])
@@ -80,9 +80,9 @@ def draft_for(patient):
     if not patient["occasion_current"]:
         return None, "Текущая история визитов больше не соответствует поводу приглашения."
     selected = invitation(patient.get("given_name") or "")
-    if selected is None:
-        return None, "Нет подходящей комбинации. Требуется ручная проверка."
-    return MessageDraft(template_id="lapsed-first-visit-blocks", version=1, **selected), None
+    return MessageDraft(
+        template_id="lapsed-first-visit-blocks", version=INVITATION_TEMPLATE_VERSION, **selected,
+    ), None
 
 
 @router.get("/patients/{patient_id}/clinical-tools")
