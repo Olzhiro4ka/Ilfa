@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from 'react'
+import { patientLink } from './Analytics'
 import { api, ApiError, type Schema } from './api'
 import { Content, date, Empty, number, Pages, Problem, useResource } from './ui'
 
@@ -14,7 +15,6 @@ const reviewErrors: Record<string, string> = {
   invitation_consent_required: 'Согласие изменилось. Обновите очередь и проверьте карточку пациента.',
   invitation_draft_missing: 'Черновик больше недоступен. Обновите очередь.',
 }
-const patientLink = (id: string) => `#patients?patient=${encodeURIComponent(id)}`
 
 export function InvitationReviews({ canEdit, production }: { canEdit: boolean; production?: boolean }) {
   return <section className="review-desk" aria-labelledby="invitation-heading">
