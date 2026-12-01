@@ -274,7 +274,7 @@ def main():
         try:
             port = free_port(8080)
         except OSError:
-            port = free_port(8082)
+            port = free_port(8000)
         project = "ilfa-local-" + secrets.token_hex(4)
         generate(path, port)
         project_file.write_text(project + "\n")
