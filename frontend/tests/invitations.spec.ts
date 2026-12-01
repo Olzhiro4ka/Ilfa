@@ -166,15 +166,20 @@ test('импортированный визит открывается из по
   const surname = process.env.ILFA_CONTACT_SURNAME ?? 'Контактный'
   await page.getByRole('searchbox', { name: 'Имя или фамилия' }).fill(surname.slice(1))
   await page.getByRole('button', { name: 'Найти', exact: true }).click()
-  const patient = page.getByRole('button', { name: `${surname} Пациент`, exact: true })
-  await patient.click({ timeout: 60_000 })
-  const name = await patient.innerText()
+  const patient = page.getByRole('link', { name: `${surname} Пациент`, exact: true })
+  const name = await patient.innerText({ timeout: 60_000 })
+  const patientId = new URLSearchParams((await patient.getAttribute('href'))?.split('?')[1]).get('patient')
+  expect(patientId).toBeTruthy()
+  await patient.click()
   await expect(page.getByText('Недостаточно данных для оценки регулярности')).toBeVisible()
   await page.locator('.visit-timeline summary').click()
-  await expect(page.getByText('Осмотр · Демо врач')).toBeVisible()
-  page.once('dialog', dialog => dialog.accept())
-  await page.getByRole('button', { name: 'Зафиксировать согласие', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Зафиксировать отзыв согласия' })).toBeVisible()
+  await expect(page.locator('.visit-services').getByText('Демо врач', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Зафиксировать.*согласие/ })).toHaveCount(0)
+  const consent = await page.request.put(`/api/v1/patients/${patientId}/messaging-consent`, {
+    headers: { Origin: new URL(page.url()).origin },
+    data: { granted: true, expected_updated_at: null },
+  })
+  expect(consent.status()).toBe(200)
 
   await page.getByRole('link', { name: 'Обзор', exact: true }).click()
   await page.getByRole('link', { name, exact: true }).click()

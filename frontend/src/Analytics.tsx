@@ -186,9 +186,7 @@ export function ClinicalTools({ id, showDraft = true }: { id: string; showDraft?
   </section>
 }
 
-export function PatientHistory({ id, canEdit, compact = false }: { id: string; canEdit: boolean; compact?: boolean }) {
-  const [failure, setFailure] = useState<unknown>()
-  const [busy, setBusy] = useState(false)
+export function PatientHistory({ id, compact = false }: { id: string; compact?: boolean }) {
   const [offset, setOffset] = useState(0)
   const load = useCallback((signal: AbortSignal) => api('/api/v1/patients/{patient_id}', 'get', {
     params: { patient_id: id }, query: { limit: pageSize, offset }, signal,
@@ -242,17 +240,6 @@ export function PatientHistory({ id, canEdit, compact = false }: { id: string; c
           <h3>Связь с пациентом</h3>
           <p className="patient-consent"><span>Согласие на связь</span><strong>{data.messaging_consent == null
             ? 'Нет записи' : data.messaging_consent ? 'Действует' : 'Отозвано'}</strong></p>
-          {canEdit && <button disabled={busy} onClick={async () => {
-            const granted = !data.messaging_consent
-            if (!window.confirm(granted ? 'Зафиксировать полученное согласие на связь?' : 'Зафиксировать отзыв согласия на связь?')) return
-            setBusy(true)
-            setFailure(undefined)
-            try {
-              await api('/api/v1/patients/{patient_id}/messaging-consent', 'put', { params: { patient_id: id }, body: { granted, expected_updated_at: data.consent_updated_at ?? null } })
-              value.refresh()
-            } catch (error) { setFailure(error); value.refresh() } finally { setBusy(false) }
-          }}>{data.messaging_consent ? 'Зафиксировать отзыв согласия' : 'Зафиксировать согласие'}</button>}
-          <Problem error={failure}/>
           <ClinicalTools key={`${id}/${data.consent_updated_at ?? ''}/${data.snapshot?.version ?? ''}`} id={id} showDraft={!compact}/>
           {next && <div className="patient-next">
             <h4>Плановый контакт</h4>
@@ -309,7 +296,7 @@ const segmentConditions: Record<Schema<'SegmentId'>, string> = {
 
 export const patientLink = (id: string) => `#patients?patient=${encodeURIComponent(id)}`
 
-export function Patients({ canEdit, patient }: { canEdit: boolean; patient: string }) {
+export function Patients({ patient }: { patient: string }) {
   const [query, setQuery] = useState('')
   const [search, setSearch] = useState('')
   const [segment, setSegment] = useState<Schema<'SegmentId'> | ''>('')
@@ -320,7 +307,7 @@ export function Patients({ canEdit, patient }: { canEdit: boolean; patient: stri
   const value = useResource(load, poll)
   if (patient) return <>
     <a className="patient-back" href="#patients">К списку пациентов</a>
-    <PatientHistory key={patient} id={patient} canEdit={canEdit}/>
+    <PatientHistory key={patient} id={patient}/>
   </>
   return <Panel title="Список пациентов">
     <form className="actions filterbar patient-filters" onSubmit={event => {
