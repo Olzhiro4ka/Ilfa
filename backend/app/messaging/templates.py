@@ -6,7 +6,7 @@ import yaml
 from .blocks import variant_index
 
 SLOTS = {"clinic": "стоматологическая клиника «Ильфа»", "greeting": "Здравствуйте!"}
-TEMPLATE_PATH = Path(__file__).with_name("templates") / "lapsed-first-visit.v4.yaml"
+TEMPLATE_PATH = Path(__file__).with_name("templates") / "lapsed-first-visit.v5.yaml"
 
 
 def render(template: dict, given_name: str = "") -> str:
