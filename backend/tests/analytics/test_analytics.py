@@ -145,6 +145,9 @@ def test_publication_segments_cohorts_and_failure(integration, monkeypatch):
     assert detail["typical_interval_days"] is None
     assert detail["contacts"][0]["due_date"] == "2025-08-02"
     assert detail["possible_unfinished_stage"] is None
+    tools = api.get(f"/api/v1/patients/{PATIENT}/clinical-tools")
+    assert tools.status_code == 200, tools.text
+    assert tools.json()["draft"]["text"]
     assert detail["monetary"] == "20000.50"
     assert detail["memberships"] == [
         {"segment_id": "new", "reason_code": "FIRST_VISIT_WITHIN_30_DAYS"},
@@ -152,21 +155,14 @@ def test_publication_segments_cohorts_and_failure(integration, monkeypatch):
     ]
 
     monkeypatch.setenv("ILFA_PUBLIC_ORIGIN", "http://testserver")
-    consent = api.put(
-        f"/api/v1/patients/{PATIENT}/messaging-consent",
-        json={"granted": True}, headers={"Origin": "http://testserver"},
-    )
-    assert consent.status_code == 200, consent.text
     assert api.get("/api/v1/invitations").json()["total"] == 0
     asyncio.run(publish("2025-10-15"))
     due = api.get("/api/v1/invitations").json()
-    assert due["total"] == 1
-    assert due["items"][0]["reason"]["due_date"] == "2025-08-02"
+    assert due["total"] == 2
+    assert {item["reason"]["due_date"] for item in due["items"]} == {"2025-08-02", "2025-10-12"}
     asyncio.run(publish("2025-10-15"))
     repeated = api.get("/api/v1/invitations").json()
-    assert repeated["total"] == 1
-    assert repeated["items"][0]["id"] == due["items"][0]["id"]
-    assert repeated["items"][0]["revision"] == due["items"][0]["revision"]
+    assert repeated == due
 
     absent = api.get("/api/v1/patients?segment_id=long_absent&limit=1").json()
     assert absent["total"] == 2

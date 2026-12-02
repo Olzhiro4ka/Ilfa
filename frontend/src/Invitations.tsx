@@ -156,7 +156,7 @@ function InvitationReview({ id, archive, reload, production }: { id: string; arc
               </li>)}</ul>
             </details>
             {task.stop_reason && <p className="notice">{task.stop_reason}</p>}
-            {task.status === 'pending' && !task.can_approve && !task.stop_reason && <p className="notice">Нужна ручная проверка. Сверьте согласие на связь и сведения о записи пациента.</p>}
+            {task.status === 'pending' && !task.can_approve && !task.stop_reason && <p className="notice">Нужна ручная проверка. Сверьте сведения о записи пациента.</p>}
             <Problem error={failure}/>
             {conflict
               ? <button onClick={reload}>Загрузить актуальный черновик</button>

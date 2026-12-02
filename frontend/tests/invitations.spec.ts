@@ -18,7 +18,6 @@ const taskFixture = (index: number): Schema<'Invitation'> => ({
     rule_id: 'hygiene', rule_version: 1, label: 'Профгигиена',
     source: 'Справочник услуг', fact_date: '2026-01-02', due_date: '2026-07-01',
   }],
-  consent: 'granted',
   booking_status: 'unknown',
   text: 'Здравствуйте! Предлагаем согласовать время планового визита.',
   blocks: [{ id: 'greeting', version: 1 }],
@@ -170,18 +169,10 @@ test('импортированный визит открывается из по
   await page.getByRole('button', { name: 'Найти', exact: true }).click()
   const patient = page.getByRole('link', { name: `${surname} Пациент`, exact: true })
   const name = await patient.innerText({ timeout: 60_000 })
-  const patientId = new URLSearchParams((await patient.getAttribute('href'))?.split('?')[1]).get('patient')
-  expect(patientId).toBeTruthy()
   await patient.click()
   await expect(page.getByText('Недостаточно данных для оценки регулярности')).toBeVisible()
   await page.locator('.visit-timeline summary').click()
   await expect(page.locator('.visit-services').getByText('Демо врач', { exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: /Зафиксировать.*согласие/ })).toHaveCount(0)
-  const consent = await page.request.put(`/api/v1/patients/${patientId}/messaging-consent`, {
-    headers: { Origin: new URL(page.url()).origin },
-    data: { granted: true, expected_updated_at: null },
-  })
-  expect(consent.status()).toBe(200)
 
   await page.getByRole('link', { name: 'Обзор', exact: true }).click()
   await page.getByRole('link', { name, exact: true }).click()

@@ -516,10 +516,6 @@ def test_import_refreshes_invitation_for_no_service_visit_and_corrected_history(
                 await upload(900001, 240, hygiene=True)
                 async with service.engine.begin() as connection:
                     patient = await connection.scalar(text("SELECT id FROM patients"))
-                    await connection.execute(text("""
-                        INSERT INTO messaging_consents (patient_id, granted, updated_by)
-                        VALUES (:patient, true, 'integration')
-                    """), {"patient": patient})
                     await refresh_patient(connection, patient)
                 initial = await pending()
                 assert initial["draft"]["reason"]["rule_id"] == "hygiene"

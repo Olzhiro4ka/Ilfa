@@ -12,8 +12,6 @@ DEMO_INTERVAL = timedelta(days=180)
 CONTACT_INTERVAL = timedelta(days=30)
 CHANNEL = "demo"
 
-CONSENT_MISSING = "Согласие на сообщения отсутствует"
-CONSENT_REVOKED = "Согласие на сообщения отозвано"
 BOOKING_MATCH = "Есть подходящая подтверждённая запись"
 RECENT_CONTACT = "С последнего принятого приглашения прошло меньше 30 календарных дней"
 OUTDATED = "Повод утратил актуальность"
@@ -180,7 +178,6 @@ class Facts:
     last_visit: tuple[str, date] | None
     last_hygiene: tuple[str, date] | None
     plans: dict[Kind, date]
-    consent: Literal["granted", "revoked", "missing"]
     booked_kinds: frozenset[Kind]
     booking_known: bool
     last_accepted: date | None
@@ -215,8 +212,6 @@ def due_candidates(facts: Facts) -> list[Candidate]:
 
 def choose(facts: Facts) -> tuple[list[Candidate], str | None]:
     due = due_candidates(facts)
-    if facts.consent != "granted":
-        return [], CONSENT_MISSING if facts.consent == "missing" else CONSENT_REVOKED
     available = [candidate for candidate in due if candidate.kind not in facts.booked_kinds]
     if not available:
         return [], BOOKING_MATCH if due else OUTDATED

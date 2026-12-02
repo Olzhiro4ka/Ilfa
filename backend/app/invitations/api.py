@@ -60,7 +60,6 @@ class Invitation(BaseModel):
     patient: InvitationPatient
     reason: InvitationReason
     alternatives: list[InvitationReason]
-    consent: Literal["granted", "revoked", "missing"]
     booking_status: Literal["unknown", "no_match", "confirmed_match"]
     text: str
     blocks: list[InvitationBlock]
@@ -86,7 +85,7 @@ def present(row, history):
     draft = row["draft"]
     return Invitation(
         **{key: draft[key] for key in (
-            "patient", "reason", "alternatives", "consent", "booking_status", "text", "blocks", "channel",
+            "patient", "reason", "alternatives", "booking_status", "text", "blocks", "channel",
         )},
         id=row["id"],
         revision=row["revision"],

@@ -105,8 +105,6 @@ def scenario(root, env, restored):
     assert viewer.call(f"/imports/{batch}")["imported"] == 1
     viewer.call("/overview")
     viewer.call("/staff-audit", status=403)
-    patient = operator.call("/patients")["items"][0]["patient_id"]
-    operator.call(f"/patients/{patient}/messaging-consent", "PUT", {"granted": True})
     invitations = await_ready(lambda: operator.call("/invitations")["items"])
     task = invitations[0]
     assert task["booking_status"] == "unknown"

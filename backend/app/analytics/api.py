@@ -83,8 +83,6 @@ class PatientContact(InvitationReason):
 
 
 class PatientDetail(Published, Patient):
-    messaging_consent: bool | None = None
-    consent_updated_at: datetime | None = None
     visits: Page[PatientVisit]
     typical_interval_days: int | None
     interval_visit_days: int
@@ -332,7 +330,7 @@ async def patient(
             THEN round(percentile_cont(0.5) WITHIN GROUP (ORDER BY days))::int END AS typical_days
         FROM gaps
     """, patient=patient_id))[0]
-    facts, consent_version = await service.facts_for(
+    facts = await service.facts_for(
         connection, patient_id, snapshot.as_of_date, version=snapshot.version,
     )
     # The latest review for each primary occasion is authoritative for delivery status.
@@ -365,8 +363,6 @@ async def patient(
             status = blocked or rules.OUTDATED
         contacts.append(PatientContact(**candidate.public(), status=status))
     return PatientDetail(
-        messaging_consent={"granted": True, "revoked": False, "missing": None}[facts.consent],
-        consent_updated_at=consent_version,
         typical_interval_days=interval["typical_days"],
         interval_visit_days=interval["visit_days"],
         contacts=sorted(contacts, key=lambda item: item.due_date),

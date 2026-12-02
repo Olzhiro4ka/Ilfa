@@ -345,20 +345,11 @@ def campaign_flow():
             )
         patients = request("/api/v1/patients?segment_id=long_absent&limit=100")["items"]
         assert len(patients) == 25
-        for patient in patients:
-            json_request(
-                f"/api/v1/patients/{patient['patient_id']}/messaging-consent",
-                {"granted": True},
-                "PUT",
-            )
         campaign = json_request("/api/v1/campaigns", {"control_percent": 0, "window_days": 30})
         path = f"/api/v1/campaigns/{campaign['id']}"
         preview = json_request(path + "/preview")
         assert preview["assignments"]["treatment"] == 25
-        # Consent revocation after approval must prevent submission.
         json_request(path + "/approve", {"review_token": preview["review_token"]})
-        revoked = patients[-1]["patient_id"]
-        json_request(f"/api/v1/patients/{revoked}/messaging-consent", {"granted": False}, "PUT")
         run(compose + ["stop", "worker"], stdout=subprocess.DEVNULL)
         json_request(path + "/start")
         json_request(path + "/start")
@@ -367,7 +358,7 @@ def campaign_flow():
         # Keep the job payload reference in the same transaction; no API/logic change.
         selected = sql(
             "SELECT id, job_id FROM messages "
-            f"WHERE campaign_id='{campaign['id']}' AND patient_id!='{revoked}' ORDER BY id LIMIT 3"
+            f"WHERE campaign_id='{campaign['id']}' ORDER BY id LIMIT 3"
         ).splitlines()
         assert len(selected) == 3
         for residue, record in enumerate(selected):
@@ -391,8 +382,8 @@ def campaign_flow():
 
         messages = eventually(complete)
         statuses = {m["status"] for m in messages}
-        assert {"delivered", "failed", "unknown", "skipped"} <= statuses, statuses
-        assert sql("SELECT count(*) FROM demo_submissions") == "24"
+        assert {"delivered", "failed", "unknown"} <= statuses, statuses
+        assert sql("SELECT count(*) FROM demo_submissions") == "25"
         unknown = next(m for m in messages if m["status"] == "unknown")
         event = {
             "provider_event_id": str(uuid4()),
@@ -438,7 +429,7 @@ def campaign_flow():
         _, imported = accept_import([("return.xls", (Path(directory) / "return.xls").read_bytes())])
         eventually(lambda: request(imported)["analytics_state"] == "ready")
         after = request(path + "/results")
-        # The returning A01 patient may be revoked, but remains in assigned treatment.
+        # The returning A01 patient remains in assigned treatment.
         assert after["treatment"]["visits"] == before["treatment"]["visits"] + 1
         assert (
             after["treatment"]["returned_patients"] == before["treatment"]["returned_patients"] + 1
@@ -466,11 +457,11 @@ def campaign_flow():
             )
         start_worker()
         time.sleep(5)
-        assert sql("SELECT count(*) FROM demo_submissions") == "24"
+        assert sql("SELECT count(*) FROM demo_submissions") == "25"
         assert len(request(path + "/messages?limit=100")["items"]) == 25
         assert request(f"/api/v1/messages/{unknown['id']}/events")["items"]
         print(
-            "Campaign verified: consent, preview, approval, idempotent start/callback, all outcomes, second import and worker restart"
+            "Campaign verified: preview, approval, idempotent start/callback, all outcomes, second import and worker restart"
         )
 
 

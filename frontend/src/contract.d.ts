@@ -501,23 +501,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/patients/{patient_id}/messaging-consent": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Set Consent */
-        put: operations["set_consent_api_v1_patients__patient_id__messaging_consent_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/provider-events/demo": {
         parameters: {
             query?: never;
@@ -998,22 +981,6 @@ export interface components {
             /** Revenue Per Patient */
             revenue_per_patient: string;
         };
-        /** ConsentChange */
-        ConsentChange: {
-            /** Expected Updated At */
-            expected_updated_at?: string | null;
-            /** Granted */
-            granted: boolean;
-        };
-        /** ConsentView */
-        ConsentView: {
-            /** Granted */
-            granted: boolean;
-            /** Is Demo */
-            is_demo: boolean;
-            /** Provider */
-            provider: string;
-        };
         /** Credentials */
         Credentials: {
             /** Login */
@@ -1221,11 +1188,6 @@ export interface components {
              * @constant
              */
             channel: "demo";
-            /**
-             * Consent
-             * @enum {string}
-             */
-            consent: "granted" | "revoked" | "missing";
             /** History */
             history: components["schemas"]["InvitationHistoryEntry"][];
             /**
@@ -1383,9 +1345,7 @@ export interface components {
              */
             as_of_date: string;
             /** Blocked Reason */
-            blocked_reason: ("consent_required" | "draft_missing") | null;
-            /** Consent Granted */
-            consent_granted: boolean;
+            blocked_reason: "draft_missing" | null;
             draft: components["schemas"]["InvitationDraft"] | null;
             /**
              * Eligible On
@@ -1636,8 +1596,6 @@ export interface components {
         };
         /** PatientDetail */
         PatientDetail: {
-            /** Consent Updated At */
-            consent_updated_at?: string | null;
             /** Contacts */
             contacts: components["schemas"]["PatientContact"][];
             /**
@@ -1658,8 +1616,6 @@ export interface components {
             last_visit_date: string;
             /** Memberships */
             memberships: components["schemas"]["Membership"][];
-            /** Messaging Consent */
-            messaging_consent?: boolean | null;
             /** Monetary */
             monetary: string;
             /**
@@ -4785,95 +4741,6 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Unprocessable Entity */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    set_consent_api_v1_patients__patient_id__messaging_consent_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                patient_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ConsentChange"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConsentView"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Conflict */
-            409: {
                 headers: {
                     [name: string]: unknown;
                 };

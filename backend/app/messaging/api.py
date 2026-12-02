@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse
-from pydantic import AwareDatetime, BaseModel, Field
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
@@ -18,7 +18,6 @@ from app.core.audit import record_action
 from app.core.auth import Role, demo_enabled, production_enabled, require_role
 from app.core.contracts import Page
 from app.db.database import engine
-from app.invitations.service import refresh_patient
 
 from . import invitations, service
 from .provider import DemoProvider, ProviderEvent, Status
@@ -74,11 +73,6 @@ class CampaignView(CampaignCreate):
     scenario: str
     provider: str
     is_demo: bool
-
-
-class ConsentChange(BaseModel):
-    granted: bool
-    expected_updated_at: AwareDatetime | None = None
 
 
 class DemoView(BaseModel):
@@ -147,9 +141,8 @@ class InvitationReview(BaseModel):
     as_of_date: date
     snapshot_version: UUID
     reason_code: Literal["LAPSED_AFTER_FIRST_VISIT"]
-    consent_granted: bool
     draft: InvitationDraft | None
-    blocked_reason: Literal["consent_required", "draft_missing"] | None
+    blocked_reason: Literal["draft_missing"] | None
     review_token: str | None
 
 
@@ -165,10 +158,6 @@ class InvitationApproved(BaseModel):
     campaign_id: UUID
     status: Literal["channel_unconfigured"]
     is_demo: Literal[False]
-
-
-class ConsentView(DemoView):
-    granted: bool
 
 
 class CallbackResult(DemoView):
@@ -426,42 +415,6 @@ async def cancel(campaign_id: UUID, request: Request, connection: Conn):
     return service.describe(record)
 
 
-@router.put(
-    "/patients/{patient_id}/messaging-consent", dependencies=[operator], response_model=ConsentView
-)
-async def set_consent(patient_id: UUID, body: ConsentChange, request: Request, connection: Conn):
-    actor = operator_identity(request)
-    patient = await connection.scalar(
-        text("""
-        SELECT id FROM patients WHERE id = :id FOR UPDATE
-    """),
-        {"id": patient_id},
-    )
-    if patient is None:
-        raise HTTPException(404, "Пациент не найден")
-    previous = await connection.execute(
-        text("SELECT granted, updated_at FROM messaging_consents WHERE patient_id = :id"), {"id": patient_id},
-    )
-    current = previous.mappings().one_or_none()
-    if current is not None and current["granted"] == body.granted:
-        return {**service.delivery(), "granted": body.granted}
-    updated_at = current["updated_at"] if current is not None else None
-    if "expected_updated_at" in body.model_fields_set and updated_at != body.expected_updated_at:
-        raise HTTPException(409, "Согласие изменилось. Проверьте текущую запись")
-    await connection.execute(
-        text("""
-        INSERT INTO messaging_consents (patient_id, granted, updated_by)
-        VALUES (:id, :granted, :actor)
-        ON CONFLICT (patient_id) DO UPDATE
-        SET granted = EXCLUDED.granted, updated_by = EXCLUDED.updated_by, updated_at = clock_timestamp()
-    """),
-        {"id": patient_id, "granted": body.granted, "actor": actor},
-    )
-    await record_action(connection, actor, "consent.grant" if body.granted else "consent.revoke", patient_id)
-    await refresh_patient(connection, patient_id)
-    return {**service.delivery(), "granted": body.granted}
-
-
 @router.get(
     "/campaigns/{campaign_id}/messages", dependencies=[operator], response_model=MessageHistory
 )
@@ -560,7 +513,6 @@ async def results_view(
         if group == "treatment" or data["control_enabled"]
     )
     skip_labels = {
-        "CONSENT_REVOKED": "Согласие отозвано",
         "CAMPAIGN_INACTIVE": "Кампания остановлена",
         "OCCASION_OUTDATED": "Повод утратил актуальность",
     }

@@ -17,7 +17,6 @@ async function installFixtureApi(page: Page) {
   let uploads = 0
   let finalized = false
   let statusReads = 0
-  let consent = false
   let campaign: Schema<'CampaignView'> | undefined
   await page.route('**/api/v1/**', async route => {
     const request = route.request()
@@ -58,10 +57,6 @@ async function installFixtureApi(page: Page) {
     if (path === `imports/${batchId}/report`) return reply({ counts: {}, reason_counts: { XLS_CORRUPT: 1 } })
     if (path === 'invitations') return reply({ items: [], total: 0, limit: 10, offset: 0 })
     if (path === 'patients') return reply({ items: [{ patient_id: patientId }] })
-    if (path === `patients/${patientId}/messaging-consent`) {
-      consent = request.method() === 'PUT' && request.postDataJSON().granted === true
-      return reply({ ...demo, granted: consent })
-    }
     if (path === 'campaigns') {
       if (!post) return reply(campaign ? [campaign] : [])
       campaign = {
@@ -74,7 +69,7 @@ async function installFixtureApi(page: Page) {
     if (path === `campaigns/${campaignId}`) return reply(campaign)
     if (campaign && path === `campaigns/${campaignId}/preview`) return reply({
       ...demo, version: batchId, as_of_date: '2026-11-24', template,
-      review_token: 'a'.repeat(64), assignments: { treatment: Number(consent), control: 0, excluded: 0 },
+      review_token: 'a'.repeat(64), assignments: { treatment: 1, control: 0, excluded: 0 },
       reason_counts: {}, examples: [],
     } satisfies Schema<'Preview'>)
     if (path === `campaigns/${campaignId}/demo-test`) return reply({ ...demo, status: 'accepted', template })
@@ -136,19 +131,6 @@ test('импорт XLS, кампания, события сообщения и �
     expect(downloaded.reason_counts).toMatchObject({ XLS_CORRUPT: 1 })
   }
 
-
-  // The isolated synthetic stand starts with a fresh database. Grant demo consent to the imported patient.
-  const patient = await page.evaluate(async () => {
-    const response = await fetch('/api/v1/patients?segment_id=one_time')
-    if (!response.ok) throw new Error(`Patient lookup HTTP ${response.status}`)
-    const data = await response.json()
-    if (data.items.length !== 1) throw new Error('Ожидался один пациент на свежем синтетическом стенде.')
-    const id = data.items[0].patient_id
-    return (await fetch(`/api/v1/patients/${encodeURIComponent(id)}/messaging-consent`, {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ granted: true }),
-    })).status
-  })
-  expect(patient).toBe(200)
 
   let reviewedText: string | undefined
   if (live && process.env.ILFA_E2E_CLINICAL === '1') {

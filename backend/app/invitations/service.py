@@ -17,7 +17,7 @@ from . import rules
 
 
 # Inclusions are verified against committed visit history. Patient row locking
-# serializes normalization, consent changes, review, and submission.
+# serializes normalization, review, and submission.
 async def lock_patient(connection: AsyncConnection, patient_id: UUID):
     return (await connection.execute(text("""
         SELECT id, surname, given_name FROM patients WHERE id = :id FOR UPDATE
@@ -51,7 +51,6 @@ async def facts_for(connection: AsyncConnection, patient_id: UUID, today: date,
     }
     row = (await connection.execute(text(f"""
         SELECT
-            c.granted, c.updated_at,
             recent.id AS visit_id, recent.visit_date,
             hygiene.id AS hygiene_id, hygiene.visit_date AS hygiene_date,
             (
@@ -70,7 +69,6 @@ async def facts_for(connection: AsyncConnection, patient_id: UUID, today: date,
                 WHERE legacy.patient_id = :id
             ) AS consumed
         FROM patients p
-        LEFT JOIN messaging_consents c ON c.patient_id = p.id
         LEFT JOIN LATERAL (
             SELECT {visit_id} AS id, visit_date FROM {visits}
             WHERE patient_id = p.id AND visit_date <= :today
@@ -109,12 +107,11 @@ async def facts_for(connection: AsyncConnection, patient_id: UUID, today: date,
         last_visit=(str(row["visit_id"]), row["visit_date"]) if row["visit_id"] else None,
         last_hygiene=(str(row["hygiene_id"]), row["hygiene_date"]) if row["hygiene_id"] else None,
         plans=plans,
-        consent={True: "granted", False: "revoked", None: "missing"}[row["granted"]],
         booked_kinds=frozenset(booked),
         booking_known=booking_known,
         last_accepted=row["last_accepted"],
         consumed=frozenset(row["consumed"]),
-    ), row["updated_at"].isoformat() if row["updated_at"] else None
+    )
 
 
 async def current_facts(connection, patient_id, today=None, *, ignore_message_id=None):
@@ -123,10 +120,10 @@ async def current_facts(connection, patient_id, today=None, *, ignore_message_id
         return await facts_for(
             connection, patient_id, today or await review_date(connection), ignore_message_id=ignore_message_id,
         )
-    facts, _ = await facts_for(
+    facts = await facts_for(
         connection, patient_id, cutoff.as_of_date, version=cutoff.version, ignore_message_id=ignore_message_id,
     )
-    live, consent_version = await facts_for(
+    live = await facts_for(
         connection, patient_id, await review_date(connection),
         ignore_message_id=ignore_message_id,
     )
@@ -135,11 +132,11 @@ async def current_facts(connection, patient_id, today=None, *, ignore_message_id
         today=cutoff.as_of_date,
         last_visit=facts.last_visit if facts.last_visit == live.last_visit else None,
         last_hygiene=facts.last_hygiene if facts.last_hygiene == live.last_hygiene else None,
-    ), consent_version
+    )
 
 
 def snapshot(patient, candidates: list[rules.Candidate], facts: rules.Facts,
-             blocked: str | None, consent_version: str | None) -> dict:
+             blocked: str | None) -> dict:
     return {
         "patient": {
             "id": str(patient["id"]),
@@ -147,8 +144,6 @@ def snapshot(patient, candidates: list[rules.Candidate], facts: rules.Facts,
         },
         "reason": candidates[0].public(),
         "alternatives": [candidate.public() for candidate in candidates[1:]],
-        "consent": facts.consent,
-        "consent_version": consent_version,
         "booking_status": "no_match" if facts.booking_known else "unknown",
         "can_approve": blocked is None,
         "occasion_keys": [candidate.key for candidate in candidates],
@@ -172,10 +167,8 @@ async def add_history(connection, invitation_id, status, reason=None):
     """), {"id": invitation_id, "status": status, "reason": reason})
 
 
-async def stop_review(connection, record, reason, facts=None):
+async def stop_review(connection, record, reason):
     changes = {}
-    if facts is not None:
-        changes["consent"] = facts.consent
     if reason == rules.BOOKING_MATCH:
         changes["booking_status"] = "confirmed_match"
     await connection.execute(text("""
@@ -210,13 +203,13 @@ async def refresh_locked(connection, patient, today=None):
     """), {"id": patient_id})
     if queued:
         return
-    facts, consent_version = await current_facts(connection, patient_id, today)
+    facts = await current_facts(connection, patient_id, today)
     candidates, blocked = rules.choose(facts)
     if not candidates:
         if pending:
-            await stop_review(connection, pending, blocked, facts)
+            await stop_review(connection, pending, blocked)
         return
-    draft, fingerprint = canonical(snapshot(patient, candidates, facts, blocked, consent_version))
+    draft, fingerprint = canonical(snapshot(patient, candidates, facts, blocked))
     if pending and pending["fingerprint"] == fingerprint:
         return
     if production_enabled() and await connection.scalar(text("""
@@ -225,7 +218,7 @@ async def refresh_locked(connection, patient, today=None):
             AND draft->'occasion_keys'->>0 = :occasion)
     """), {"id": patient_id, "occasion": candidates[0].key}):
         if pending:
-            await stop_review(connection, pending, rules.CHANGED, facts)
+            await stop_review(connection, pending, rules.CHANGED)
         return
     invitation_id = pending["id"] if pending else uuid4()
     await connection.execute(text("""
@@ -245,11 +238,13 @@ async def refresh_locked(connection, patient, today=None):
 
 async def refresh_reviews(connection, today=None):
     patients = (await connection.execute(text("""
-        SELECT patient_id FROM messaging_consents WHERE granted
+        SELECT patient_id FROM visits
+        UNION
+        SELECT patient_id FROM invitation_demo_plans WHERE :demo
         UNION
         SELECT patient_id FROM invitation_reviews WHERE status = 'pending'
         ORDER BY patient_id
-    """))).scalars().all()
+    """), {"demo": demo_enabled()})).scalars().all()
     for patient_id in patients:
         await refresh_patient(connection, patient_id, today=today)
     return len(patients)
@@ -357,11 +352,12 @@ async def send(connection: AsyncConnection, message_id: UUID, provider: Provider
     """), {"id": message_id})
     if state != "queued" or record["status"] != "queued":
         return
-    facts, consent_version = await current_facts(connection, patient["id"], ignore_message_id=message_id)
+    facts = await current_facts(connection, patient["id"], ignore_message_id=message_id)
     candidates, blocked = rules.choose(facts)
     if not blocked:
-        _, fingerprint = canonical(snapshot(patient, candidates, facts, None, consent_version))
-        if fingerprint != record["fingerprint"]:
+        draft = snapshot(patient, candidates, facts, None)
+        _, fingerprint = canonical(draft)
+        if fingerprint != record["fingerprint"] and not matches_legacy_draft(draft, record):
             blocked = rules.CHANGED
     if blocked:
         await stop_send(connection, record, message_id, blocked)
@@ -369,3 +365,15 @@ async def send(connection: AsyncConnection, message_id: UUID, provider: Provider
         for event in await provider.submit(connection, message_id, record["draft"]["text"]):
             await record_event(connection, event)
     await refresh_locked(connection, patient)
+
+
+def matches_legacy_draft(draft: dict, record) -> bool:
+    # Queued invitations keep the fingerprint recorded before the API fields were removed.
+    stored = record["draft"]
+    if "consent" not in stored or "consent_version" not in stored:
+        return False
+    _, fingerprint = canonical(draft | {
+        "consent": stored["consent"],
+        "consent_version": stored["consent_version"],
+    })
+    return fingerprint == record["fingerprint"]
