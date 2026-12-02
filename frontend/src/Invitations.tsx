@@ -50,15 +50,17 @@ export function InvitationQueue({ archive, selected }: { archive: boolean; selec
     </div>
     <Content value={queue}>{data => <>
       {data.items.length
-        ? <ul className="invitation-list" role="list">{data.items.map(task => <li key={task.id}>
-          <div>
+        ? <><div className="queue-labels" aria-hidden="true"><span>Пациент</span><span>Повод</span><span>Приглашение с</span></div>
+          <ul className="invitation-list" role="list">{data.items.map(task => <li key={task.id}>
+          <div className="queue-patient">
             <a href={taskLink(task.id, archive)} aria-current={selected === task.id ? "true" : undefined}><strong>{task.patient.display_name || 'Карточка пациента'}</strong></a>
-            <p>{task.reason.label} · с {date(task.reason.due_date)}</p>
+            {(archive || !task.can_approve) && <span className="status" data-warning={task.status === 'pending'}>
+              {task.status === 'pending' ? 'Нужна ручная проверка' : statuses[task.status]}
+            </span>}
           </div>
-          {(archive || !task.can_approve) && <span className="status" data-warning={task.status === 'pending'}>
-            {task.status === 'pending' ? 'Нужна ручная проверка' : statuses[task.status]}
-          </span>}
-        </li>)}</ul>
+          <span>{task.reason.label}</span>
+          <span><span className="queue-date-prefix">С </span><time dateTime={task.reason.due_date}>{date(task.reason.due_date)}</time></span>
+        </li>)}</ul></>
         : <Empty>{archive ? 'Обработанных приглашений пока нет.' : 'Приглашений на проверке пока нет.'}</Empty>}
       <Pages total={data.total} offset={offset} change={setOffset} size={queuePageSize}/>
     </>}</Content>

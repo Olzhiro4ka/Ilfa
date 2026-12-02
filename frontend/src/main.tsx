@@ -31,8 +31,15 @@ function Brand() {
   return <div className="brand">
     <span className="brand-full"><img src="/brand/ilfa.png" width="124" height="124" alt="ИЛЬФА"/></span>
     <img className="brand-compact" src="/brand/favicon.png" width="34" height="34" alt="ИЛЬФА"/>
-    <span>Кабинет клиники</span>
+    <span className="brand-caption">Кабинет клиники</span>
   </div>
+}
+
+function LoginArt() {
+  return <picture className="login-art">
+    <source media="(max-width: 700px)" srcSet="/brand/ceramic-wide.webp"/>
+    <img src="/brand/ceramic.webp" alt="" width="960" height="1200" fetchPriority="high"/>
+  </picture>
 }
 
 function ThemeToggle({ dark, toggle }: { dark: boolean; toggle: () => void }) {
@@ -50,32 +57,32 @@ function Login({ changed, theme }: { changed: () => void; theme: React.ReactNode
   const mode = useResource(loadMode)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>()
-  if (mode.data?.mode !== 'demo') return <main className="login">
-    <div className="login-heading"><Brand/>{theme}</div>
+  return <main className="login"><div className="login-heading"><Brand/>{theme}</div>
+    <LoginArt/>
     <section className="panel login-form"><h1>Вход в кабинет</h1>
+      {mode.loading && !mode.data && <p role="status">Проверяем способ входа…</p>}
       {mode.data?.mode === 'staff' && <StaffLogin changed={changed}/>}
       {mode.data?.mode === 'external' && <p>Требуется вход через систему организации.</p>}
       <Problem error={mode.error} retry={mode.refresh}/>
-    </section>
-  </main>
-  return <main className="login"><div className="login-heading"><Brand/>{theme}</div><section className="panel login-form"><h1>Вход в кабинет</h1>
-    <p>Выберите демонстрационную учётную запись.</p>
-    <form onSubmit={async event => {
-      event.preventDefault()
-      const employee = String(new FormData(event.currentTarget).get('employee'))
-      setBusy(true)
-      setError(undefined)
-      try {
-        await api('/api/v1/session/demo-login', 'post', { body: { employee_id: employee } })
-        changed()
-      } catch (failure) { setError(failure) } finally { setBusy(false) }
-    }}>
-      <label>Учётная запись <select name="employee" autoComplete="off">{demoEmployees.map(([id, name]) =>
-        <option key={id} value={id}>{name}</option>
-      )}</select></label>
-      <Problem error={error}/>
-      <button className="primary" disabled={busy}>{busy ? 'Вход…' : 'Войти'}</button>
-    </form>
+      {mode.data?.mode === 'demo' && <>
+        <p>Выберите демонстрационную учётную запись.</p>
+        <form onSubmit={async event => {
+          event.preventDefault()
+          const employee = String(new FormData(event.currentTarget).get('employee'))
+          setBusy(true)
+          setError(undefined)
+          try {
+            await api('/api/v1/session/demo-login', 'post', { body: { employee_id: employee } })
+            changed()
+          } catch (failure) { setError(failure) } finally { setBusy(false) }
+        }}>
+          <label>Учётная запись <select name="employee" autoComplete="off">{demoEmployees.map(([id, name]) =>
+            <option key={id} value={id}>{name}</option>
+          )}</select></label>
+          <Problem error={error}/>
+          <button className="primary" disabled={busy}>{busy ? 'Вход…' : 'Войти'}</button>
+        </form>
+      </>}
   </section></main>
 }
 
@@ -96,6 +103,7 @@ function Help({ session }: { session: Schema<'StaffSession'> }) {
 }
 
 function Workspace({ session, changed, theme }: { session: Schema<'StaffSession'>; changed: () => void; theme: React.ReactNode }) {
+  const [menuOpen, setMenuOpen] = useState(false)
   const [section, setSection] = useState(currentSection)
   const [params, setParams] = useState(routeParams)
   const campaign = params.get('campaign') ?? ''
@@ -112,6 +120,7 @@ function Workspace({ session, changed, theme }: { session: Schema<'StaffSession'
   const canAdmin = session.production && session.role === 'admin'
   useEffect(() => {
     function navigate() {
+      setMenuOpen(false)
       const next = currentSection()
       setSection(next)
       const nextParams = routeParams()
@@ -137,14 +146,20 @@ function Workspace({ session, changed, theme }: { session: Schema<'StaffSession'
 
   return <div className={section === 'overview' && !campaignInvitations && !invitationId ? 'layout dashboard' : 'layout'}>
     <a className="skip" href="#content" onClick={event => { event.preventDefault(); heading.current?.focus() }}>К содержимому</a>
-    <aside className="sidebar">
+    <aside className="sidebar" data-menu-open={menuOpen}>
       <a className="brand-link" href="#overview"><Brand/></a>
-      <nav aria-label="Разделы кабинета" onClick={event => {
+      <button className="menu-toggle" aria-expanded={menuOpen} aria-controls="sections account"
+        onClick={() => setMenuOpen(!menuOpen)}>Разделы</button>
+      <nav id="sections" aria-label="Разделы кабинета" onClick={event => {
         if (!window.dispatchEvent(new Event('ilfa-signout', { cancelable: true }))) event.preventDefault()
+        else if (event.target instanceof Element && event.target.closest('a')?.hash === location.hash) {
+          setMenuOpen(false)
+          heading.current?.focus()
+        }
       }}>{navigation.filter(key => canAdmin || (key !== 'staff' && key !== 'audit')).map(key => <a key={key} href={`#${key}`} aria-current={section === key ? 'page' : undefined}>
         <Icon name={key === 'staff' || key === 'audit' ? 'help' : key}/><span>{sections[key]}</span>
       </a>)}</nav>
-      <div className="account">
+      <div className="account" id="account">
         <div className="account-identity"><strong>{session.employee_login ?? employeeName(session.employee_id)}</strong>
           <small>{session.role === 'viewer' ? 'Наблюдатель' : session.role === 'admin' ? 'Администратор' : 'Сотрудник'}</small></div>
         {(session.local_demo || session.production) && <button className="link" disabled={busy} onClick={async () => {
@@ -240,6 +255,7 @@ function SessionGate({ changed, theme }: { changed: () => void; theme: React.Rea
   const session = useResource(loadSession)
   if (session.data?.password_change_required) return <main className="login">
     <div className="login-heading"><Brand/>{theme}</div>
+    <LoginArt/>
     <section className="panel login-form"><h1>Задайте постоянный пароль</h1>
       <PasswordForm changed={changed} temporary/>
     </section>
