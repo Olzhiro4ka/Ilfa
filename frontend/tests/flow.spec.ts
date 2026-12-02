@@ -156,7 +156,7 @@ test('импорт XLS, кампания, события сообщения и �
     await page.getByRole('link', { name: 'Тестовый Пациент', exact: true }).click()
     await page.getByRole('button', { name: 'Рассчитать по данным пациента' }).click()
     await expect(page.getByText(/Вероятность возврата за 90 дней/)).toBeVisible()
-    await expect(page.getByText(/greeting-name@1/)).toBeVisible()
+    await expect(page.getByText('Повторный визит после первого приёма', { exact: true })).toBeVisible()
     reviewedText = (await page.locator('.message-text').innerText()).trim()
   }
 
@@ -395,12 +395,25 @@ test('обзор сворачивает длинную таблицу и пер�
   await page.route('**/api/v1/overview', route => route.fulfill({ json: {
     snapshot: { as_of_date: '2026-11-24' },
     visit_count: 60, patient_count: 60, revenue: '60.00',
-    visits_daily: [], visits_monthly: [], ltv_cohorts: [],
+    visits_daily: [], visits_monthly: [
+      { month: '2026-10-01', visit_count: 12, revenue: '120.00' },
+      { month: '2026-11-01', visit_count: 48, revenue: '480.00' },
+    ], ltv_cohorts: [],
     service_revenue: Array.from({ length: 60 }, (_, index) => ({
       service_name: `Услуга ${index + 1}`, quantity: '1', revenue: '1.00',
     })),
   } }))
   await page.goto('/#overview')
+  const plot = page.getByRole('group', { name: /Визиты по времени/ })
+  const readout = page.locator('.panel').filter({ has: plot }).locator('.chart-readout')
+  await plot.focus()
+  await plot.press('ArrowRight')
+  await expect(readout).toContainText('2026-10')
+  await plot.press('ArrowRight')
+  await expect(readout).toContainText('48')
+  await plot.locator('circle').first().hover()
+  await expect(readout).toContainText('12')
+
   const section = page.locator('details').filter({ hasText: 'Выручка по услугам' })
   await expect(section.getByRole('table')).toBeHidden()
   await section.locator('summary').click()

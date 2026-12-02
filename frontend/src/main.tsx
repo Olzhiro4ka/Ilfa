@@ -35,13 +35,6 @@ function Brand() {
   </div>
 }
 
-function LoginArt() {
-  return <picture className="login-art">
-    <source media="(max-width: 700px)" srcSet="/brand/ceramic-wide.webp"/>
-    <img src="/brand/ceramic.webp" alt="" width="960" height="1200" fetchPriority="high"/>
-  </picture>
-}
-
 function ThemeToggle({ dark, toggle }: { dark: boolean; toggle: () => void }) {
   return <button type="button" className="theme-toggle" aria-pressed={dark} onClick={toggle}>
     <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
@@ -58,7 +51,6 @@ function Login({ changed, theme }: { changed: () => void; theme: React.ReactNode
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>()
   return <main className="login"><div className="login-heading"><Brand/>{theme}</div>
-    <LoginArt/>
     <section className="panel login-form"><h1>Вход в кабинет</h1>
       {mode.loading && !mode.data && <p role="status">Проверяем способ входа…</p>}
       {mode.data?.mode === 'staff' && <StaffLogin changed={changed}/>}
@@ -90,7 +82,7 @@ function Help({ session }: { session: Schema<'StaffSession'> }) {
   return <>
     <Panel title="Первый рабочий цикл"><ol className="workflow">
       <li><a href="#imports">Загрузите данные</a> и дождитесь публикации среза.</li>
-      <li><a href="#patients">Проверьте пациентов</a> и действующие согласия на связь.</li>
+      <li><a href="#patients">Проверьте карточки пациентов</a> и подготовьте черновики приглашений.</li>
       <li><a href="#campaigns">Подготовьте рассылку</a>, проверьте состав{session.local_demo ? ' и отдельно запустите демо-доставку' : ' и утвердите черновик'}.</li>
       <li><a href="#messages">Проверьте результаты</a> в истории отправок.</li>
     </ol></Panel>
@@ -255,7 +247,6 @@ function SessionGate({ changed, theme }: { changed: () => void; theme: React.Rea
   const session = useResource(loadSession)
   if (session.data?.password_change_required) return <main className="login">
     <div className="login-heading"><Brand/>{theme}</div>
-    <LoginArt/>
     <section className="panel login-form"><h1>Задайте постоянный пароль</h1>
       <PasswordForm changed={changed} temporary/>
     </section>

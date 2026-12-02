@@ -22,7 +22,10 @@ function DashboardTable({ title, headings, rows, numeric }: ComponentProps<typeo
   </details>
 }
 
-function Trend({ title, unit, points }: { title: string; unit: string; points: { period: string; day: string; value: number; display: string }[] }) {
+function Trend({ title, seriesName, unit, points }: { title: string; seriesName: string; unit: string; points: { period: string; day: string; value: number; display: string }[] }) {
+  const [activeDay, setActiveDay] = useState<string>()
+  const activeIndex = points.findIndex(point => point.day === activeDay)
+  const active = points[activeIndex]
   let minimum = 0
   let maximum = 0
   for (const point of points) {
@@ -35,14 +38,40 @@ function Trend({ title, unit, points }: { title: string; unit: string; points: {
   const range = maximum - minimum || 1
   const y = (value: number) => 12 + (maximum - value) / range * 136
   const x = (index: number) => duration > 0 ? 12 + (days[index] - firstDay) / duration * 456 : 240
+  function selectPoint(svg: SVGSVGElement, clientX: number, clientY: number) {
+    const matrix = svg.getScreenCTM()
+    if (!matrix) return
+    const position = new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse())
+    const index = points.reduce((nearest, _, i) =>
+      Math.abs(x(i) - position.x) < Math.abs(x(nearest) - position.x) ? i : nearest, 0)
+    setActiveDay(points[index].day)
+  }
   return <Panel title={title}>
     {points.length ? <>
       <p className="chart-scale">{unit} · {number.format(minimum)}–{number.format(maximum)}</p>
-      <svg className="chart" viewBox="0 0 480 160" aria-hidden="true">
+      <div className="chart-legend"><span>{seriesName}</span></div>
+      <div className="chart-readout" aria-live="polite">{active
+        ? <><span>{active.period}</span><strong>{active.display}</strong></>
+        : <span>Наведите, коснитесь графика или используйте стрелки</span>}</div>
+      <svg className="chart" viewBox="0 0 480 160" tabIndex={0} role="group"
+        aria-label={`${title}. Стрелки влево и вправо выбирают период.`}
+        onPointerMove={event => { if (event.pointerType === 'mouse') selectPoint(event.currentTarget, event.clientX, event.clientY) }}
+        onPointerDown={event => selectPoint(event.currentTarget, event.clientX, event.clientY)}
+        onKeyDown={event => {
+          const step = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0
+          if (!step) return
+          event.preventDefault()
+          const index = activeIndex < 0 ? 0 : Math.max(0, Math.min(points.length - 1, activeIndex + step))
+          setActiveDay(points[index].day)
+        }}>
         {[12, 46, 80, 114, 148].map(level => <line className="gridline" key={level} x1="12" x2="468" y1={level} y2={level}/>)}
         <line className="baseline" x1="12" x2="468" y1={y(0)} y2={y(0)}/>
         <polyline className="trend" points={points.map((point, index) => `${x(index)},${y(point.value)}`).join(' ')}/>
         {points.length <= 32 && points.map((point, index) => <circle className="dot" key={point.period} cx={x(index)} cy={y(point.value)} r="3"/>)}
+        {active && <g aria-hidden="true">
+          <line className="chart-guide" x1={x(activeIndex)} x2={x(activeIndex)} y1="12" y2="148"/>
+          <circle className="dot chart-active" cx={x(activeIndex)} cy={y(active.value)} r="5"/>
+        </g>}
       </svg>
       <div className="chart-endpoints">
         <span>{points[0].period} · {points[0].display}</span>
@@ -83,7 +112,7 @@ function Activity() {
       ? <Table headings={['Импорт', 'Состояние', 'Аналитика']} rows={data.items.map(item => ({
         key: item.import_id, cells: [time(item.created_at), label(item.status), label(item.analytics_state)],
       }))}/>
-      : <Empty>События появятся после загрузки первого XLS.</Empty>}</Content><a href="#imports">Все импорты →</a></Panel>
+      : <Empty>События появятся после загрузки первого XLS.</Empty>}</Content><a href="#imports">История импортов →</a></Panel>
     <Panel title="Последние рассылки"><Content value={campaigns}>{data => {
       const latest = data.find(item => item.started_at)
       return data.length ? <>
@@ -117,7 +146,7 @@ export function Overview({ employeeId, canEdit }: { employeeId?: string | null; 
           <div className="section-heading"><div>
             <h2 id="clinic-metrics">Показатели клиники</h2>
             <p className="muted">Данные на {date(data.snapshot.as_of_date)}</p>
-          </div><div className="actions">{canEdit && <a className="button primary" href="#patients">Пациенты и сегменты</a>}<a href="#imports">История импортов</a></div></div>
+          </div><div className="actions">{canEdit && <a className="button primary" href="#patients">Пациенты и сегменты</a>}</div></div>
           <dl className="metrics">{[
             ['Визиты', number.format(data.visit_count)], ['Известные начисления', money(data.revenue)], ['Уникальные пациенты', number.format(data.patient_count)],
           ].map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
@@ -130,8 +159,8 @@ export function Overview({ employeeId, canEdit }: { employeeId?: string | null; 
           <option value="monthly">По месяцам</option><option value="daily">По дням</option>
         </select></label></div>
         <div className="columns">
-          <Trend title="Визиты по времени" unit="Визиты" points={series.map(item => ({ period: item.period, day: item.day, value: item.visit_count, display: number.format(item.visit_count) }))}/>
-          <Trend title="Известные начисления по времени" unit="Рубли" points={series.map(item => ({ period: item.period, day: item.day, value: Number(item.revenue), display: money(item.revenue) }))}/>
+          <Trend key={`visits-${monthly}`} title="Визиты по времени" seriesName="Визиты" unit="Визиты" points={series.map(item => ({ period: item.period, day: item.day, value: item.visit_count, display: number.format(item.visit_count) }))}/>
+          <Trend key={`revenue-${monthly}`} title="Известные начисления по времени" seriesName="Начисления" unit="Рубли" points={series.map(item => ({ period: item.period, day: item.day, value: Number(item.revenue), display: money(item.revenue) }))}/>
         </div>
         <DashboardTable title="Выручка по услугам" headings={['Услуга', 'Количество', 'Выручка']} numeric={[1, 2]} rows={data.service_revenue.map(item => ({
           key: item.service_name, cells: [item.service_name, item.quantity, money(item.revenue)],
@@ -180,7 +209,6 @@ export function ClinicalTools({ id, showDraft = true }: { id: string; showDraft?
         <strong>Черновик приглашения</strong>
         <p className="message-text">{result.draft.text}</p>
         <p>{result.draft.reason}</p>
-        <small className="muted">{result.draft.blocks.join(" · ")}</small>
       </div> : <p>{result.draft_reason}</p>)}
     </div>}
   </section>
@@ -238,29 +266,12 @@ export function PatientHistory({ id, compact = false }: { id: string; compact?: 
       <div className="patient-side">
         <section className="panel patient-contact">
           <h3>Связь с пациентом</h3>
-          <p className="patient-consent"><span>Согласие на связь</span><strong>{data.messaging_consent == null
-            ? 'Нет записи' : data.messaging_consent ? 'Действует' : 'Отозвано'}</strong></p>
-          <ClinicalTools key={`${id}/${data.consent_updated_at ?? ''}/${data.snapshot?.version ?? ''}`} id={id} showDraft={!compact}/>
+          <ClinicalTools key={`${id}/${data.snapshot?.version ?? ''}`} id={id} showDraft={!compact}/>
           {next && <div className="patient-next">
             <h4>Плановый контакт</h4>
             <strong>{next.label}</strong>
             <p>{date(next.due_date)} <span className="muted">{next.status}</span></p>
           </div>}
-          <details className="patient-reasons">
-            <summary>Все поводы для контакта</summary>
-            <ul className="patient-context">
-              {data.contacts?.map(contact => <li key={contact.rule_id}>
-                <strong>{contact.label}</strong>
-                <div>{date(contact.due_date)} · {contact.status}</div>
-                <div className="muted">{contact.source} · {date(contact.fact_date)}</div>
-                {contact.rule_id === 'last-visit' && <p>Дата по правилу клиники. Проверьте визиты после даты среза.</p>}
-              </li>)}
-              <li><strong>Контроль после имплантации</strong>
-                <p>Вручную сверьте этап имплантации, назначенный срок и состоявшийся контроль. В XLS указаны услуги.</p></li>
-              <li><strong>Обсуждение комплексного лечения</strong>
-                <p>{data.possible_unfinished_stage ? 'По справочнику услуг есть возможный незавершённый этап. Сверьте его с планом лечения.' : 'Подтверждённый план комплексного лечения в XLS отсутствует.'}</p></li>
-            </ul>
-          </details>
         </section>
         <section className="panel">
           <h3>Сегменты</h3>
