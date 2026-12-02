@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.auth import Role, require_role
 from app.messaging.api import Offset, PageSize, database, operator_identity
+from app.messaging.invitations import LEGACY_APPROVED_VISITS
 
 from . import service
 
@@ -100,13 +101,18 @@ async def invitations(
     connection: Conn, limit: PageSize = 50, offset: Offset = 0,
     status: Literal["active", "history"] = "active",
 ):
-    rows = (await connection.execute(text("""
+    rows = (await connection.execute(text(f"""
         WITH filtered AS (
             SELECT r.id, r.revision, r.draft, r.stop_reason, r.updated_at,
                 CASE WHEN m.status = 'skipped' THEN 'stopped'
                     ELSE coalesce(m.status, r.status) END AS status
             FROM invitation_reviews r LEFT JOIN messages m ON m.invitation_id = r.id
             WHERE (r.status = 'pending') = :active
+              AND (NOT :active OR NOT EXISTS (
+                  SELECT 1 FROM ({LEGACY_APPROVED_VISITS}) legacy
+                  WHERE legacy.patient_id = r.patient_id
+                    AND legacy.occasion = r.draft->'occasion_keys'->>0
+              ))
         ),
         counted AS (SELECT count(*) AS total FROM filtered)
         SELECT counted.total, page.* FROM counted

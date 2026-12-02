@@ -10,11 +10,17 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from app.analytics.refresh import snapshot_schema
 from app.core.audit import record_action
 from app.core.auth import production_enabled
+from app.invitations.service import refresh_patient
 
 from . import service
 from .blocks import OCCASION, invitation
 
 CAMPAIGN_ID_SQL = "md5('ilfa:invitation-review:' || v.id::text)::uuid"
+LEGACY_APPROVED_VISITS = f"""
+    SELECT v.patient_id, 'general:' || v.id || ':' || v.visit_date AS occasion
+    FROM visits v JOIN campaigns legacy ON legacy.id = {CAMPAIGN_ID_SQL}
+    WHERE legacy.approved_at IS NOT NULL AND legacy.template ? 'invitation_review_token'
+"""
 ERROR_MESSAGES = {
     "invitation_review_stale": "Задача или текст изменились. Откройте актуальную версию.",
     "invitation_draft_missing": "Для этого приглашения нет подходящего черновика.",
@@ -51,6 +57,11 @@ def eligible_query(snapshot: dict) -> str:
           AND NOT EXISTS (
               SELECT 1 FROM visits other
               WHERE other.patient_id = f.patient_id AND other.id <> v.id
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM invitation_reviews r
+              WHERE r.patient_id = v.patient_id AND r.approved_by IS NOT NULL
+                AND r.draft->'occasion_keys'->>0 = 'general:' || v.id || ':' || v.visit_date
           )
     """
 
@@ -185,6 +196,7 @@ async def approve_and_send(
     template["invitation_review_token"] = review_token
     audience = [{"patient_id": patient_id, "assignment": "treatment", "reason_code": OCCASION}]
     approved = await service.approve_frozen(connection, records[0], actor, snapshot, audience, template)
+    await refresh_patient(connection, patient_id)
     if production_enabled():
         await record_action(connection, actor, "invitation.create", campaign_id)
         await record_action(connection, actor, "invitation.approve", campaign_id)
