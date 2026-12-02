@@ -165,6 +165,6 @@ async def patient_tools(
         )
         history = [[item["visit_date"].isoformat(), item["revenue"]] for item in visits]
     prediction = await run_in_threadpool(predict, history, snapshot.as_of_date, location)
-    facts, _ = await current_facts(connection, patient_id)
+    facts = await current_facts(connection, patient_id)
     draft, reason = draft_for(people[0], facts)
     return PatientTools(prediction=prediction, draft=draft, draft_reason=reason)

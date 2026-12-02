@@ -15,7 +15,6 @@ const syntheticReview: Schema<'InvitationReview'> = {
   eligible_on: '2024-07-23',
   snapshot_version: '00000000-0000-4000-8000-000000000004',
   reason_code: 'LAPSED_AFTER_FIRST_VISIT',
-  consent_granted: true,
   blocked_reason: null,
   review_token: 'a'.repeat(64),
   draft: {
@@ -37,10 +36,6 @@ test('состояния очереди, устаревший текст и жу
   let queued = false
   let releaseApproval: () => void = () => {}
   const pendingApproval = new Promise<void>(resolve => { releaseApproval = resolve })
-  const withoutConsent: Schema<'InvitationReview'> = {
-    ...syntheticReview, patient_id: '00000000-0000-4000-8000-000000000005', patient_name: 'Пациент без согласия',
-    review_token: null, consent_granted: false, blocked_reason: 'consent_required',
-  }
   const withoutDraft: Schema<'InvitationReview'> = {
     ...syntheticReview, patient_id: '00000000-0000-4000-8000-000000000006', patient_name: 'Пациент без текста',
     review_token: null, draft: null, blocked_reason: 'draft_missing',
@@ -50,7 +45,7 @@ test('состояния очереди, устаревший текст и жу
     if (path === '/api/v1/session') return route.fulfill({ json: { role: 'operator', employee_id: 'local-operator', local_demo: true } })
     if (path === queuePath) {
       if (loadFailed) return route.fulfill({ status: 503, json: {} })
-      const items = queued ? [] : [current, withoutConsent, withoutDraft]
+      const items = queued ? [] : [current, withoutDraft]
       return route.fulfill({ json: { total: items.length, items, limit: 25, offset: 0 } })
     }
     if (path === `${queuePath}/${patientId}/approve-and-send`) {
@@ -84,10 +79,7 @@ test('состояния очереди, устаревший текст и жу
   await expect(queue(page).getByRole('alert')).toBeVisible()
   loadFailed = false
   await queue(page).getByRole('button', { name: 'Обновить', exact: true }).click()
-  await expect(queue(page).getByText('Задач в очереди 3')).toBeVisible()
-  await queue(page).getByRole('button', { name: /Пациент без согласия/ }).click()
-  await expect(approve(page)).toBeDisabled()
-  await expect(queue(page).getByText(/Для отправки требуется действующее согласие/)).toBeVisible()
+  await expect(queue(page).getByText('Задач в очереди 2')).toBeVisible()
   await queue(page).getByRole('button', { name: /Пациент без текста/ }).click()
   await expect(approve(page)).toBeDisabled()
   await expect(queue(page).getByText(/Сервер пока не подготовил/)).toBeVisible()
@@ -110,8 +102,8 @@ test('состояния очереди, устаревший текст и жу
   await expect(page.getByRole('cell', { name: 'Доставлено', exact: true }).first()).toBeVisible()
 })
 
-test('реальный API: смена согласия, 409, отправка, журнал и роль наблюдателя', async ({ page, browser, baseURL }) => {
-  test.skip(!stand || process.env.ILFA_INVITATION_LIVE !== '1', 'Нужна синтетическая очередь с хотя бы одним действующим согласием.')
+test('реальный API: отправка, журнал и роль наблюдателя', async ({ page, browser, baseURL }) => {
+  test.skip(!stand || process.env.ILFA_INVITATION_LIVE !== '1', 'Нужна синтетическая очередь с хотя бы одним подходящим визитом.')
   const origin = new URL(baseURL!).origin
   const headers = { Origin: origin }
   await page.goto('/#overview?invitations=a05')
@@ -152,25 +144,7 @@ test('реальный API: смена согласия, 409, отправка, 
     await page.reload()
     await openFirst(page).click()
   }
-  const consentPath = `/api/v1/patients/${selected.patient_id}/messaging-consent`
-  const consentVersion = async () => {
-    const response = await page.request.get(`/api/v1/patients/${selected.patient_id}`)
-    expect(response.ok()).toBe(true)
-    return (await response.json() as Schema<'PatientDetail'>).consent_updated_at ?? null
-  }
-  const change = async (granted: boolean, expected_updated_at: string | null) => {
-    const response = await page.request.put(consentPath, { headers, data: { granted, expected_updated_at } })
-    expect(response.ok()).toBe(true)
-  }
-  await change(false, await consentVersion())
-  await change(true, await consentVersion())
   const approvePath = `${queuePath}/${selected.patient_id}/approve-and-send`
-  const staleResponse = page.waitForResponse(response => response.url().endsWith(approvePath))
-  await approve(page).click()
-  expect((await staleResponse).status()).toBe(409)
-  await expect(queue(page).getByRole('alert')).toContainText('Черновик устарел')
-  await queue(page).getByRole('button', { name: 'Обновить очередь' }).click()
-  await expect(approve(page)).toBeEnabled()
   const queuedResponse = page.waitForResponse(response => response.url().endsWith(approvePath))
   await approve(page).click()
   expect((await queuedResponse).status()).toBe(202)

@@ -14,7 +14,6 @@ def baseline(**updates):
         last_visit=("visit", TODAY - timedelta(days=180)),
         last_hygiene=None,
         plans={},
-        consent="granted",
         booked_kinds=frozenset(),
         booking_known=False,
         last_accepted=None,
@@ -63,11 +62,6 @@ def test_repeat_hygiene_resets_due_date():
     assert rules.choose(repeated) == ([], rules.OUTDATED)
 
 
-@pytest.mark.parametrize(("consent", "reason"), [
-    ("missing", rules.CONSENT_MISSING), ("revoked", rules.CONSENT_REVOKED),
-])
-def test_consent_is_required(consent, reason):
-    assert rules.choose(baseline(consent=consent)) == ([], reason)
 
 
 def test_booking_and_recent_contact():

@@ -57,7 +57,6 @@ async def candidates(connection: AsyncConnection, record: dict) -> tuple[dict, l
                CASE
                    WHEN f.frequency <> 1 THEN 'NOT_EXACTLY_ONE_VISIT'
                    WHEN f.recency_days < :days THEN 'FIRST_VISIT_TOO_RECENT'
-                   WHEN NOT coalesce(c.granted, false) THEN 'NO_CONSENT'
                    WHEN :production AND NOT (
                        SELECT count(*) = 1 AND coalesce(max(v.visit_date) = f.last_visit_date, false)
                        FROM visits v WHERE v.patient_id = f.patient_id
@@ -66,7 +65,6 @@ async def candidates(connection: AsyncConnection, record: dict) -> tuple[dict, l
                END AS reason_code
         FROM {schema}.mart_patient_features f
         JOIN patients p ON p.id = f.patient_id
-        LEFT JOIN messaging_consents c ON c.patient_id = f.patient_id
         ORDER BY f.patient_id
     """,
         days=MIN_RECENCY_DAYS, production=production_enabled(),
@@ -269,12 +267,6 @@ async def send(
     reason = None
     patient = {"patient_id": message["patient_id"]}
     given_name = patient_record["given_name"]
-    granted = await connection.scalar(
-        text("""
-        SELECT granted FROM messaging_consents WHERE patient_id = :patient_id
-    """),
-        patient,
-    )
     current = await connection.scalar(
         text("""
         SELECT count(*) = 1 AND max(visit_date) <=
@@ -285,8 +277,6 @@ async def send(
     )
     if record["status"] != "running":
         reason = "CAMPAIGN_INACTIVE"
-    elif not granted:
-        reason = "CONSENT_REVOKED"
     elif not current:
         reason = "OCCASION_OUTDATED"
 

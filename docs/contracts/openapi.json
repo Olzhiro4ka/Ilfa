@@ -566,54 +566,6 @@
         "title": "Cohort",
         "type": "object"
       },
-      "ConsentChange": {
-        "properties": {
-          "expected_updated_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Expected Updated At"
-          },
-          "granted": {
-            "title": "Granted",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "granted"
-        ],
-        "title": "ConsentChange",
-        "type": "object"
-      },
-      "ConsentView": {
-        "properties": {
-          "granted": {
-            "title": "Granted",
-            "type": "boolean"
-          },
-          "is_demo": {
-            "title": "Is Demo",
-            "type": "boolean"
-          },
-          "provider": {
-            "title": "Provider",
-            "type": "string"
-          }
-        },
-        "required": [
-          "provider",
-          "is_demo",
-          "granted"
-        ],
-        "title": "ConsentView",
-        "type": "object"
-      },
       "Credentials": {
         "properties": {
           "login": {
@@ -1079,15 +1031,6 @@
             "title": "Channel",
             "type": "string"
           },
-          "consent": {
-            "enum": [
-              "granted",
-              "revoked",
-              "missing"
-            ],
-            "title": "Consent",
-            "type": "string"
-          },
           "history": {
             "items": {
               "$ref": "#/components/schemas/InvitationHistoryEntry"
@@ -1147,7 +1090,6 @@
           "patient",
           "reason",
           "alternatives",
-          "consent",
           "booking_status",
           "text",
           "blocks",
@@ -1441,10 +1383,7 @@
           "blocked_reason": {
             "anyOf": [
               {
-                "enum": [
-                  "consent_required",
-                  "draft_missing"
-                ],
+                "const": "draft_missing",
                 "type": "string"
               },
               {
@@ -1452,10 +1391,6 @@
               }
             ],
             "title": "Blocked Reason"
-          },
-          "consent_granted": {
-            "title": "Consent Granted",
-            "type": "boolean"
           },
           "draft": {
             "anyOf": [
@@ -1516,7 +1451,6 @@
           "as_of_date",
           "snapshot_version",
           "reason_code",
-          "consent_granted",
           "draft",
           "blocked_reason",
           "review_token"
@@ -2110,18 +2044,6 @@
       },
       "PatientDetail": {
         "properties": {
-          "consent_updated_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Consent Updated At"
-          },
           "contacts": {
             "items": {
               "$ref": "#/components/schemas/PatientContact"
@@ -2157,17 +2079,6 @@
             },
             "title": "Memberships",
             "type": "array"
-          },
-          "messaging_consent": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Messaging Consent"
           },
           "monetary": {
             "pattern": "^-?[0-9]+\\.[0-9]{2}$",
@@ -6699,119 +6610,6 @@
           }
         },
         "summary": "Patient Tools"
-      }
-    },
-    "/api/v1/patients/{patient_id}/messaging-consent": {
-      "put": {
-        "operationId": "set_consent_api_v1_patients__patient_id__messaging_consent_put",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "patient_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Patient Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ConsentChange"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConsentView"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Unprocessable Entity"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Service Unavailable"
-          }
-        },
-        "summary": "Set Consent",
-        "tags": [
-          "messaging"
-        ]
       }
     },
     "/api/v1/provider-events/demo": {

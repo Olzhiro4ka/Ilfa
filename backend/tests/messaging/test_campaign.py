@@ -184,25 +184,17 @@ def test_campaign_lifecycle(integration, monkeypatch):
         assert response.status_code == expected, response.text
         return response.json()
 
-    def consent(patient, granted):
-        return ok(
-            client.put(f"/api/v1/patients/{patient}/messaging-consent", json={"granted": granted})
-        )
-
-    for patient in patients[:4]:
-        consent(patient, True)
-    created = ok(client.post("/api/v1/campaigns", json={"control_percent": 25}), 201)
+    created = ok(client.post("/api/v1/campaigns", json={"control_percent": 40}), 201)
     path = f"/api/v1/campaigns/{created['id']}"
     preview = ok(client.post(path + "/preview"))
     assert preview["version"] == str(version)
-    assert preview["assignments"] == {"treatment": 3, "control": 1, "excluded": 3}
+    assert preview["assignments"] == {"treatment": 3, "control": 2, "excluded": 2}
     assert preview["reason_counts"] == {
-        "LAPSED_AFTER_FIRST_VISIT": 4,
-        "NO_CONSENT": 1,
+        "LAPSED_AFTER_FIRST_VISIT": 5,
         "FIRST_VISIT_TOO_RECENT": 1,
         "NOT_EXACTLY_ONE_VISIT": 1,
     }
-    ok(client.patch(path, json={"expected_revision": created["revision"], "control_percent": 25, "window_days": 30}))
+    ok(client.patch(path, json={"expected_revision": created["revision"], "control_percent": 40, "window_days": 30}))
     stale = client.post(path + "/approve", json={"review_token": preview["review_token"]})
     assert stale.status_code == 409
     preview = ok(client.post(path + "/preview"))
@@ -224,8 +216,12 @@ def test_campaign_lifecycle(integration, monkeypatch):
     assert started["started_at"] and started["window_start"]
     listed = ok(client.get(path + "/messages"))["items"]
     assert len(listed) == 3
-    revoke = next(row for row in listed if row["id"] == str(UUID(int=105)))
-    consent(revoke["patient_id"], False)
+    outdated_recipient = next(row for row in listed if row["id"] == str(UUID(int=105)))
+    async def update_history():
+        async with db.begin() as connection:
+            await add_visit(connection, UUID(outdated_recipient["patient_id"]), TODAY - timedelta(days=1), "recent")
+
+    asyncio.run(update_history())
     assert ok(client.post(path + "/preview")) == {**preview, "review_token": None}
 
     async def drain():
@@ -297,7 +293,7 @@ def test_campaign_lifecycle(integration, monkeypatch):
     statuses = {UUID(row["id"]).int: row for row in ok(client.get(path + "/messages"))["items"]}
     assert statuses[102]["status"] == "unknown"
     assert statuses[104]["status"] == "delivered"
-    assert statuses[105]["skip_reason"] == "CONSENT_REVOKED"
+    assert statuses[105]["skip_reason"] == "OCCASION_OUTDATED"
     assert ok(client.get(path))["status"] == "completed"
 
     events_path = f"/api/v1/messages/{UUID(int=104)}/events"
@@ -317,7 +313,7 @@ def test_campaign_lifecycle(integration, monkeypatch):
     assert report["delivered"] == 1 and report["accepted"] == 1
     assert report["message_status_counts"] == {"delivered": 1, "unknown": 1, "skipped": 1}
     assert report["treatment"]["assigned"] == 3
-    assert report["control"]["assigned"] == 1
+    assert report["control"]["assigned"] == 2
     assert report["treatment"]["returned_patients"] == 0
 
     confirm = f"/api/v1/messages/{UUID(int=102)}/demo-confirm"
@@ -330,19 +326,19 @@ def test_campaign_lifecycle(integration, monkeypatch):
             for index in range(2):
                 await add_visit(
                     connection,
-                    UUID(revoke["patient_id"]),
+                    UUID(outdated_recipient["patient_id"]),
                     start_date + timedelta(days=index),
                     f"late-{index}",
                 )
             await add_visit(
-                connection, UUID(revoke["patient_id"]), start_date + timedelta(days=30), "at-end"
+                connection, UUID(outdated_recipient["patient_id"]), start_date + timedelta(days=30), "at-end"
             )
 
     asyncio.run(late_import())
     updated = ok(client.get(path + "/results", params={"margin": "1250.50", "cost": "100"}))
     assert updated["is_demo"]
     assert updated["accepted"] == updated["delivered"] == updated["reach"] == 2
-    assert updated["skipped_by_reason"] == {"CONSENT_REVOKED": 1}
+    assert updated["skipped_by_reason"] == {"OCCASION_OUTDATED": 1}
     assert updated["treatment"] == {
         "assigned": 3,
         "visits": 2,
@@ -371,17 +367,14 @@ def test_fresh_visit_and_cancel_prevent_demo_submission(integration):
         assert client.post(path + "/start").status_code == 200
         return path
 
-    response = client.put(
-        f"/api/v1/patients/{patients[0]}/messaging-consent", json={"granted": True}
-    )
-    assert response.status_code == 200
     outdated = create_started_campaign()
     cancelled = create_started_campaign()
     assert client.post(cancelled + "/cancel").json()["status"] == "cancelled"
 
     async def drain():
         async with db.begin() as connection:
-            await add_visit(connection, patients[0], TODAY, "recent")
+            for index, patient in enumerate(patients[:5]):
+                await add_visit(connection, patient, TODAY, f"recent-{index}")
             queued = (
                 (
                     await connection.execute(
@@ -404,7 +397,7 @@ def test_fresh_visit_and_cancel_prevent_demo_submission(integration):
     for path, reason in ((outdated, "OCCASION_OUTDATED"), (cancelled, "CAMPAIGN_INACTIVE")):
         report = client.get(path + "/results").json()
         assert report["metric_label"] == "Визиты после кампании"
-        assert report["skipped_by_reason"] == {reason: 1}
+        assert report["skipped_by_reason"] == {reason: 5}
         assert report["difference_pp"] is None
 
 
@@ -414,7 +407,6 @@ def test_invitation_review_sends_only_frozen_recipient_and_supports_retries(inte
     client, db, version, patients = integration
     queue = "/api/v1/invitation-reviews"
     action = f"{queue}/{patients[0]}/approve-and-send"
-    consent = f"/api/v1/patients/{patients[0]}/messaging-consent"
 
     def ok(response, status=200):
         assert response.status_code == status, response.text
@@ -432,34 +424,24 @@ def test_invitation_review_sends_only_frozen_recipient_and_supports_retries(inte
     viewer = {"X-Ilfa-Role": "viewer"}
     assert client.get(queue, headers=viewer).status_code == 403
     assert client.post(action, headers=viewer, json={"review_token": "a" * 64}).status_code == 403
-    assert current()["blocked_reason"] == "consent_required"
-    assert current()["draft"] is None
     assert ok(client.get(queue, params={"limit": 1, "offset": 10})) == {
         "total": 5, "items": [], "limit": 1, "offset": 10,
     }
 
-    ok(client.put(consent, json={"granted": True}))
     first = current()
     token = first["review_token"]
     assert first["eligible_on"] == str(TODAY - timedelta(days=20))
     assert first["snapshot_version"] == str(version)
     assert first["draft"]["text"] and first["draft"]["blocks"]
 
-    ok(client.put(consent, json={"granted": False}))
-    assert ok(approve(token), 409)["code"] == "invitation_consent_required"
-    ok(client.put(consent, json={"granted": True}))
-    assert ok(approve(token), 409)["code"] == "invitation_review_stale"
-    second = current()
-    token = second["review_token"]
-
     with monkeypatch.context() as patch:
-        patch.setattr(invitations, "invitation", lambda _: None)
+        patch.setattr(invitations, "invitation", lambda _, **kwargs: None)
         assert current()["blocked_reason"] == "draft_missing"
         assert ok(approve(token), 409)["code"] == "invitation_draft_missing"
 
     with monkeypatch.context() as patch:
         patch.setattr(
-            invitations, "invitation", lambda _: {**second["draft"], "text": "Обновлённый текст"},
+            invitations, "invitation", lambda _, **kwargs: {**first["draft"], "text": "Обновлённый текст"},
         )
         assert ok(approve(token), 409)["code"] == "invitation_review_stale"
 
@@ -476,7 +458,7 @@ def test_invitation_review_sends_only_frozen_recipient_and_supports_retries(inte
 
     class ReviewedTextProvider(DemoProvider):
         async def submit(self, connection, idempotency_key, body):
-            assert body == second["draft"]["text"]
+            assert body == first["draft"]["text"]
             return await super().submit(connection, idempotency_key, body)
 
     async def drain():
@@ -497,7 +479,6 @@ def test_invitation_review_sends_only_frozen_recipient_and_supports_retries(inte
     assert ok(approve(token), 202) == accepted
 
     second_patient = patients[1]
-    ok(client.put(f"/api/v1/patients/{second_patient}/messaging-consent", json={"granted": True}))
     still_pending = ok(client.get(queue))["items"]
     next_review = next(row for row in still_pending if row["patient_id"] == str(second_patient))
 

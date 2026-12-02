@@ -3,7 +3,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Barrier, Event
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from alembic.config import Config
@@ -16,7 +16,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from app.invitations.service import refresh_calendar, refresh_patient, review_date
+from app.invitations.service import canonical, refresh_calendar, refresh_patient, review_date
 from app.jobs import JobStore, OutboxPublisher, Worker
 from app.main import app
 from app.messaging.api import database
@@ -84,17 +84,12 @@ async def add_visit(connection, patient, days):
     return visit
 
 
-async def add_patient(connection, days, *, consent=True):
+async def add_patient(connection, days):
     patient = uuid4()
     await connection.execute(text("""
         INSERT INTO patients (id, source_system, matching_name, surname, given_name)
         VALUES (:id, 'demo', :name, 'Учебный', 'Пациент')
     """), {"id": patient, "name": str(patient)})
-    if consent:
-        await connection.execute(text("""
-            INSERT INTO messaging_consents (patient_id, granted, updated_by)
-            VALUES (:id, true, 'integration')
-        """), {"id": patient})
     if days is not None:
         await add_visit(connection, patient, days)
     return patient
@@ -107,8 +102,7 @@ def test_calendar_counts_only_known_eligible_visits(stand):
             at_boundary = await add_patient(connection, 180)
             before_boundary = await add_patient(connection, 179)
             await add_patient(connection, None)
-            await add_patient(connection, 200, consent=False)
-            assert await refresh_calendar(connection, today=today) == 3
+            assert await refresh_calendar(connection, today=today) == 2
             assert await refresh_calendar(connection, today=today) == 0
             assert (await connection.execute(text("""
                 SELECT patient_id FROM invitation_reviews WHERE status = 'pending'
@@ -134,21 +128,26 @@ def test_review_conflict_replay_and_worker_revalidation(stand):
             await refresh_patient(connection, patient, today=await review_date(connection))
             return patient
 
-    async def receive_late_history(patient):
+    async def receive_late_history(patient, days=190):
         async with stand.begin() as connection:
-            await add_visit(connection, patient, 190)
+            await add_visit(connection, patient, days)
             await refresh_patient(connection, patient, today=await review_date(connection))
-
-    async def consent_version(patient):
-        async with stand.connect() as connection:
-            value = await connection.scalar(text("""
-                SELECT updated_at FROM messaging_consents WHERE patient_id = :patient
-            """), {"patient": patient})
-            return value.isoformat()
 
     async def message_count():
         async with stand.connect() as connection:
             return await connection.scalar(text("SELECT count(*) FROM messages"))
+
+    async def restore_legacy_draft(invitation_id, original_text):
+        async with stand.begin() as connection:
+            params = {"id": UUID(invitation_id)}
+            draft = await connection.scalar(text("SELECT draft FROM invitation_reviews WHERE id = :id"), params)
+            draft |= {"consent": "granted", "consent_version": None}
+            _, fingerprint = canonical(draft | {"text": original_text})
+            await connection.execute(text("""
+                UPDATE invitation_reviews
+                SET draft = CAST(:draft AS jsonb), fingerprint = :fingerprint
+                WHERE id = :id
+            """), {**params, "draft": canonical(draft)[0], "fingerprint": fingerprint})
 
     async def drain(expected):
         stream = f"invitation-test:{uuid4()}"
@@ -201,16 +200,12 @@ def test_review_conflict_replay_and_worker_revalidation(stand):
         assert action(winner, current).status_code == 202
         assert asyncio.run(message_count()) == 1
         assert primary.get(f"{PATH}/{current['id']}").json()["status"] == "queued"
-        consent = asyncio.run(consent_version(patient))
-        response = primary.put(f"/api/v1/patients/{patient}/messaging-consent", json={
-            "granted": False, "expected_updated_at": consent,
-        })
-        assert response.status_code == 200, response.text
+        asyncio.run(receive_late_history(patient, days=0))
         asyncio.run(drain(1))
 
         stopped = primary.get(f"{PATH}/{current['id']}").json()
         assert stopped["status"] == "stopped"
-        assert "отозвано" in stopped["stop_reason"]
+        assert stopped["stop_reason"]
         assert stopped["text"] == current["text"]
         assert [entry["status"] for entry in stopped["history"]][-2:] == ["queued", "stopped"]
 
@@ -221,6 +216,7 @@ def test_review_conflict_replay_and_worker_revalidation(stand):
             f"{PATH}/{to_send['id']}/approve", json={"revision": to_send["revision"], "text": edited},
         )
         assert response.status_code == 202, response.text
+        asyncio.run(restore_legacy_draft(to_send["id"], to_send["text"]))
         asyncio.run(drain(1))
         sent = primary.get(f"{PATH}/{to_send['id']}").json()
         assert sent["text"] == edited

@@ -54,29 +54,6 @@ def test_clinic_cutoffs_leave_three_complete_windows():
         prepare_cuts(date(2026, 5, 1), date(2026, 9, 30))
 
 
-def test_draft_blocks_stale_occasion_and_missing_consent():
-    from app.clinical_ml.api import draft_for
-
-    state = {
-        "granted": True,
-        "frequency": 1,
-        "recency_days": 180,
-        "occasion_current": True,
-        "given_name": "Анна",
-    }
-    draft, reason = draft_for(state)
-    assert reason is None
-    assert draft.version == 2
-    assert draft.text.startswith("Здравствуйте, Анна!")
-    assert draft.blocks[0] == "greeting-name@1"
-    assert "остались вопросы" in draft.text
-    anonymous, _ = draft_for(state | {"given_name": ""})
-    assert anonymous.text.startswith("Здравствуйте!\n")
-    for change in ({"granted": None}, {"occasion_current": False}, {"recency_days": 179}):
-        draft, reason = draft_for(state | change)
-        assert draft is None and reason
-
-
 def test_service_features_and_return_without_service_lines():
     from math import isnan
 

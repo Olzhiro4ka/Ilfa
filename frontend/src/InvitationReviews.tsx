@@ -7,12 +7,10 @@ type InvitationReceipt = Schema<'InvitationQueued'> | Schema<'InvitationApproved
 
 const pageSize = 25
 const blockMessages = {
-  consent_required: 'Для отправки требуется действующее согласие пациента.',
   draft_missing: 'Сервер пока не подготовил текст приглашения.',
 }
 const reviewErrors: Record<string, string> = {
   invitation_review_stale: 'Черновик устарел. Обновите очередь и прочитайте новый текст.',
-  invitation_consent_required: 'Согласие изменилось. Обновите очередь и проверьте карточку пациента.',
   invitation_draft_missing: 'Черновик больше недоступен. Обновите очередь.',
 }
 
@@ -53,7 +51,7 @@ function ReviewQueue({ production }: { production?: boolean }) {
           <ul aria-label="Задачи на проверку">{data.items.map(item => <li key={item.patient_id}>
             <button type="button" aria-pressed={item.patient_id === selection} disabled={busy} onClick={() => open(item.patient_id)}>
               <strong>{item.patient_name}</strong>
-              <span>{item.blocked_reason === 'consent_required' ? 'Требуется согласие' : item.blocked_reason === 'draft_missing' ? 'Нет черновика' : `Визит ${date(item.last_visit_date)}`}</span>
+              <span>{item.blocked_reason === 'draft_missing' ? 'Нет черновика' : `Визит ${date(item.last_visit_date)}`}</span>
             </button>
           </li>)}</ul>
           <Pages offset={offset} total={data.total} size={pageSize} disabled={busy} change={next => {

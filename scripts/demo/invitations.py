@@ -54,11 +54,6 @@ async def seed():
                     VALUES (:visit, :patient, :source, :kind, :visit_date, 0)
                     ON CONFLICT (id) DO NOTHING
                 """), params)
-                await connection.execute(text("""
-                    INSERT INTO messaging_consents (patient_id, granted, updated_by)
-                    VALUES (:patient, true, :source)
-                    ON CONFLICT (patient_id) DO NOTHING
-                """), params)
                 if kind in {"control", "maintenance", "exam"}:
                     await connection.execute(text("""
                         INSERT INTO invitation_demo_plans (patient_id, kind, due_date)

@@ -17,7 +17,6 @@ from .blocks import OCCASION, invitation
 CAMPAIGN_ID_SQL = "md5('ilfa:invitation-review:' || v.id::text)::uuid"
 ERROR_MESSAGES = {
     "invitation_review_stale": "Задача или текст изменились. Откройте актуальную версию.",
-    "invitation_consent_required": "Для отправки нужно действующее согласие пациента.",
     "invitation_draft_missing": "Для этого приглашения нет подходящего черновика.",
 }
 
@@ -42,13 +41,10 @@ def eligible_query(snapshot: dict) -> str:
         SELECT f.patient_id, p.given_name, concat_ws(' ', p.surname, p.given_name) AS patient_name,
                v.id AS visit_id, v.visit_date AS last_visit_date,
                v.visit_date + CAST(:days AS integer) AS eligible_on,
-               {CAMPAIGN_ID_SQL} AS campaign_id,
-               coalesce(c.granted, false) AS consent_granted,
-               c.updated_at AS consent_updated_at
+               {CAMPAIGN_ID_SQL} AS campaign_id
         FROM {schema}.mart_patient_features f
         JOIN patients p ON p.id = f.patient_id
         JOIN visits v ON v.patient_id = f.patient_id AND v.visit_date = f.last_visit_date
-        LEFT JOIN messaging_consents c ON c.patient_id = f.patient_id
         WHERE f.frequency = 1 AND f.recency_days >= :days
           AND v.visit_date <= (statement_timestamp() AT TIME ZONE 'Europe/Moscow')::date
                               - CAST(:days AS integer)
@@ -60,8 +56,7 @@ def eligible_query(snapshot: dict) -> str:
 
 
 def review_item(snapshot: dict, recipient: dict) -> dict:
-    granted = recipient["consent_granted"]
-    configured = invitation(recipient["given_name"], key=recipient["patient_id"]) if granted else None
+    configured = invitation(recipient["given_name"], key=recipient["patient_id"])
     draft = {**configured, "template_version": service.INVITATION_TEMPLATE_VERSION} if configured else None
     item = {
         "patient_id": recipient["patient_id"],
@@ -71,15 +66,12 @@ def review_item(snapshot: dict, recipient: dict) -> dict:
         "as_of_date": snapshot["as_of_date"],
         "snapshot_version": snapshot["version"],
         "reason_code": OCCASION,
-        "consent_granted": granted,
         "draft": draft,
-        "blocked_reason": (
-            "consent_required" if not granted else ("draft_missing" if draft is None else None)
-        ),
+        "blocked_reason": "draft_missing" if draft is None else None,
         "review_token": None,
     }
     if draft is not None:
-        payload = [recipient["visit_id"], recipient["consent_updated_at"], item]
+        payload = [recipient["visit_id"], item]
         serialized = json.dumps(payload, default=str, sort_keys=True)
         item["review_token"] = sha256(serialized.encode()).hexdigest()
     return item
@@ -105,10 +97,10 @@ async def queue(connection: AsyncConnection, limit: int, offset: int) -> dict:
         FROM (SELECT count(*) AS n FROM pending) total
         LEFT JOIN LATERAL (
             SELECT * FROM pending
-            ORDER BY consent_granted DESC, last_visit_date, patient_id
+            ORDER BY last_visit_date, patient_id
             LIMIT :limit OFFSET :offset
         ) AS page ON true
-        ORDER BY page.consent_granted DESC, page.last_visit_date, page.patient_id
+        ORDER BY page.last_visit_date, page.patient_id
         """,
         days=service.MIN_RECENCY_DAYS, limit=limit, offset=offset,
     )
@@ -138,7 +130,7 @@ async def queued_result(
 async def approve_and_send(
     connection: AsyncConnection, patient_id: UUID, review_token: str, actor: str
 ) -> dict:
-    # Ingestion and consent changes obtain this same patient lock.
+    # Ingestion obtain this same patient lock.
     patient = await connection.scalar(
         text("SELECT id FROM patients WHERE id = :id FOR UPDATE"), {"id": patient_id}
     )

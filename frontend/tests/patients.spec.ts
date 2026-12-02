@@ -12,7 +12,7 @@ const snapshot = {
   source_captured_at: '2026-11-24T08:00:00Z',
 }
 const detail = {
-  ...patient, snapshot, contacts: [], messaging_consent: true,
+  ...patient, snapshot, contacts: [],
   interval_visit_days: 2, typical_interval_days: 23,
   visits: {
     limit: 20, offset: 0, total: 1,

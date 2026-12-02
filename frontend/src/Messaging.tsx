@@ -4,7 +4,7 @@ import { employeeName } from './staff'
 import { announceSuccess, Content, Counts, date, Empty, label, money, number, Panel, poll, Problem, Status as StatusBadge, Table, time, useResource } from './ui'
 
 const scenarioName = 'Пригласить на повторный визит'
-const audienceRule = 'Один визит в загруженной истории, прошло не менее 180 дней, есть согласие на связь.'
+const audienceRule = 'Один визит в загруженной истории, прошло не менее 180 дней.'
 
 const loadCampaigns = (signal: AbortSignal) => api('/api/v1/campaigns', 'get', { signal })
 

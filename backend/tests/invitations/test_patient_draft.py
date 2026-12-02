@@ -18,7 +18,7 @@ from app.invitations.rules import Facts
 def test_patient_draft_uses_visit_facts_without_consent(frequency, last_visit, hygiene, expected):
     facts = Facts(
         today=date(2026, 12, 2), last_visit=("visit", last_visit), last_hygiene=hygiene,
-        plans={}, consent="missing", booked_kinds=frozenset(), booking_known=False,
+        plans={}, booked_kinds=frozenset(), booking_known=False,
         last_accepted=None, consumed=frozenset(),
     )
     draft, reason = draft_for({"given_name": "Учебный", "frequency": frequency}, facts)
