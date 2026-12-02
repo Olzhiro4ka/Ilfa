@@ -61,7 +61,7 @@ def eligible_query(snapshot: dict) -> str:
 
 def review_item(snapshot: dict, recipient: dict) -> dict:
     granted = recipient["consent_granted"]
-    configured = invitation(recipient["given_name"]) if granted else None
+    configured = invitation(recipient["given_name"], key=recipient["patient_id"]) if granted else None
     draft = {**configured, "template_version": service.INVITATION_TEMPLATE_VERSION} if configured else None
     item = {
         "patient_id": recipient["patient_id"],

@@ -94,7 +94,7 @@ def invitation_template(audience=()):
     for row in audience:
         if row["assignment"] != "treatment":
             continue
-        recipients[str(row["patient_id"])] = invitation(row["given_name"])
+        recipients[str(row["patient_id"])] = invitation(row["given_name"], key=row["patient_id"])
     return freeze_invitation_template(selected, recipients)
 
 
@@ -118,7 +118,7 @@ async def approve(connection: AsyncConnection, record: dict, actor: str, expecte
     if record["status"] != "draft":
         raise HTTPException(409, "Кампания недоступна для утверждения")
     snapshot, audience = await candidates(connection, record)
-    template = invitation_template(audience) if expected_review is not None else active_template()
+    template = invitation_template(audience) if expected_review is not None else active_template(record["id"])
     if expected_review is not None and review_token(record, snapshot, template, audience) != expected_review:
         raise HTTPException(409, "Состав аудитории или настройки изменились. Повторите проверку")
     return await approve_frozen(connection, record, actor, snapshot, audience, template)

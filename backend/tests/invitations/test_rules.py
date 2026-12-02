@@ -97,7 +97,7 @@ def test_plain_drafts_use_only_versioned_safe_blocks():
         assert draft["channel"] == "demo"
         assert draft["blocks"][-1] == {"id": "clinic-signature", "version": 2}
         assert "Здравствуйте!" in draft["text"]
-    assert "Остались ли у вас вопросы после приёма?" in rules.render("general")["text"]
+    assert rules.RULES["general"].body.text in rules.render("general")["text"]
     assert "По вашему плану" in rules.render("hygiene", planned=True)["text"]
     assert "по вашему плану" not in rules.render("hygiene")["text"]
     assert rules.render("control", "  Анна  ")["text"].startswith("Здравствуйте, Анна!")
@@ -109,3 +109,10 @@ def test_past_plan_has_its_own_message(kind):
     past = rules.render(kind, planned=True, past_plan=True)
     assert past["text"] != rules.render(kind, planned=True)["text"]
     assert past["blocks"][1]["id"] == rules.PAST_PLAN[kind].id
+
+
+def test_one_occasion_has_three_stable_preview_texts():
+    drafts = [rules.render("exam", key=str(i)) for i in range(24)]
+    assert len({item["text"] for item in drafts}) == 3
+    assert len({item["blocks"][1]["id"] for item in drafts}) == 3
+    assert drafts[7] == rules.render("exam", key="7")

@@ -3,8 +3,10 @@ from string import Formatter
 
 import yaml
 
+from .blocks import variant_index
+
 SLOTS = {"clinic": "стоматологическая клиника «Ильфа»", "greeting": "Здравствуйте!"}
-TEMPLATE_PATH = Path(__file__).with_name("templates") / "lapsed-first-visit.v3.yaml"
+TEMPLATE_PATH = Path(__file__).with_name("templates") / "lapsed-first-visit.v4.yaml"
 
 
 def render(template: dict, given_name: str = "") -> str:
@@ -19,6 +21,8 @@ def render(template: dict, given_name: str = "") -> str:
     return template["text"].format_map(slots)
 
 
-def active_template() -> dict:
+def active_template(key=None) -> dict:
     template = yaml.safe_load(TEMPLATE_PATH.read_text(encoding="utf-8"))
+    texts = template.pop("texts")
+    template["text"] = texts[variant_index(key, len(texts))]
     return {**template, "rendered_text": render(template, "Анна")}
