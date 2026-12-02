@@ -214,6 +214,34 @@
         "title": "CallbackResult",
         "type": "object"
       },
+      "CampaignApproveRequest": {
+        "properties": {
+          "recipient_edits": {
+            "additionalProperties": {
+              "maxLength": 2000,
+              "minLength": 1,
+              "pattern": "^[^\\x00]+$",
+              "type": "string"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Recipient Edits",
+            "type": "object"
+          },
+          "review_token": {
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Review Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "review_token"
+        ],
+        "title": "CampaignApproveRequest",
+        "type": "object"
+      },
       "CampaignResults": {
         "properties": {
           "accepted": {
@@ -3315,7 +3343,7 @@
               "schema": {
                 "anyOf": [
                   {
-                    "$ref": "#/components/schemas/ApproveRequest"
+                    "$ref": "#/components/schemas/CampaignApproveRequest"
                   },
                   {
                     "type": "null"

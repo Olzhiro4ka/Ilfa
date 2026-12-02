@@ -860,6 +860,15 @@ export interface components {
             /** Provider */
             provider: string;
         };
+        /** CampaignApproveRequest */
+        CampaignApproveRequest: {
+            /** Recipient Edits */
+            recipient_edits?: {
+                [key: string]: string;
+            };
+            /** Review Token */
+            review_token: string;
+        };
         /** CampaignResults */
         CampaignResults: {
             /** Accepted */
@@ -2282,7 +2291,7 @@ export interface operations {
         };
         requestBody?: {
             content: {
-                "application/json": components["schemas"]["ApproveRequest"] | null;
+                "application/json": components["schemas"]["CampaignApproveRequest"] | null;
             };
         };
         responses: {

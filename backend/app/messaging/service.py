@@ -110,8 +110,17 @@ def review_token(record: dict, snapshot: dict, template: dict, audience: list[di
     return sha256(content.encode()).hexdigest()
 
 
-async def approve(connection: AsyncConnection, record: dict, actor: str, expected_review: str | None = None) -> dict:
+async def approve(
+    connection: AsyncConnection, record: dict, actor: str, expected_review: str | None = None,
+    recipient_edits: dict[UUID, str] | None = None,
+) -> dict:
     if record["approved_at"] is not None:
+        drafts = (record["template"] or {}).get("recipient_drafts", {})
+        if recipient_edits and any(
+            drafts.get(str(patient_id), {}).get("text") != message
+            for patient_id, message in recipient_edits.items()
+        ):
+            raise HTTPException(409, "Кампания уже утверждена с другими текстами")
         return record
     if record["status"] != "draft":
         raise HTTPException(409, "Кампания недоступна для утверждения")
@@ -119,6 +128,13 @@ async def approve(connection: AsyncConnection, record: dict, actor: str, expecte
     template = invitation_template(audience) if expected_review is not None else active_template(record["id"])
     if expected_review is not None and review_token(record, snapshot, template, audience) != expected_review:
         raise HTTPException(409, "Состав аудитории или настройки изменились. Повторите проверку")
+    if recipient_edits:
+        drafts = template.get("recipient_drafts", {})
+        for patient_id, message in recipient_edits.items():
+            draft = drafts.get(str(patient_id))
+            if draft is None:
+                raise HTTPException(422, "Получатель правки не входит в рассылку")
+            draft["text"] = message
     return await approve_frozen(connection, record, actor, snapshot, audience, template)
 
 

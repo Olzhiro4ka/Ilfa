@@ -287,6 +287,8 @@ td .link { text-align: left; }
 .campaign-review h3 { margin-top: 0; }
 .campaign-review > section { min-width: 0; }
 .campaign-review section > button, .message-preview + button { margin-top: .85rem; }
+.recipient-messages textarea { width: 100%; resize: vertical; font-weight: 400; }
+.recipient-messages .actions { align-items: center; }
 .message-preview .message-text { padding: 0; margin: .65rem 0; background: transparent; }
 .audience-counts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; margin: .85rem 0; }
 .audience-counts div { background: var(--sand); border-radius: 8px; padding: .65rem .8rem; }

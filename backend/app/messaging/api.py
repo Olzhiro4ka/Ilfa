@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
@@ -43,6 +43,12 @@ class DraftUpdate(CampaignCreate):
 
 class ApproveRequest(BaseModel):
     review_token: str = Field(min_length=64, max_length=64)
+
+
+class CampaignApproveRequest(ApproveRequest):
+    recipient_edits: dict[UUID, Annotated[str, StringConstraints(
+        strip_whitespace=True, min_length=1, max_length=2000, pattern=r"^[^\x00]+$",
+    )]] = Field(default_factory=dict)
 
 
 class TemplateView(BaseModel):
@@ -370,12 +376,17 @@ async def preview(campaign_id: UUID, connection: Conn, response: Response):
 @router.post(
     "/campaigns/{campaign_id}/approve", dependencies=[operator], response_model=CampaignView
 )
-async def approve(campaign_id: UUID, request: Request, connection: Conn, body: ApproveRequest | None = None):
+async def approve(
+    campaign_id: UUID, request: Request, connection: Conn, body: CampaignApproveRequest | None = None,
+):
     actor = operator_identity(request)
     record = await service.campaign(connection, campaign_id, lock=True)
     if body is None and (production_enabled() or demo_enabled()) and record["approved_at"] is None:
         raise HTTPException(422, "Сначала проверьте состав аудитории и шаблон")
-    approved = await service.approve(connection, record, actor, body.review_token if body else None)
+    approved = await service.approve(
+        connection, record, actor, body.review_token if body else None,
+        body.recipient_edits if body else None,
+    )
     if record["approved_at"] is None:
         await record_action(connection, actor, "campaign.approve", campaign_id)
     return service.describe(approved)
