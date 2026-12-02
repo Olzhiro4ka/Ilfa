@@ -29,3 +29,6 @@ frontend/playwright-report/
 .DS_Store
 /docs/development-plan.md
 /docs/ilfa-agent-development-plan.md
+
+# Local contributor instructions
+/AGENTS.md
