@@ -18,7 +18,12 @@ from app.messaging.blocks import INVITATION_TEMPLATE_VERSION, SIGNATURE, Block, 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_role(Role.operator))])
 REPEAT_VISIT = Block(
     "repeat-visit-follow-up",
-    "Давно с вами не виделись. Хотите выбрать время для следующего приёма?", 2,
+    "Вы уже бывали у нас, и с последнего приёма прошло какое-то время. Хотите запланировать следующий визит или пока в этом нет нужды?",
+    3,
+    (
+        "Давно с вами не виделись. Если вы собирались к нам снова, какой день для вас был бы удобным?",
+        "Мы давно с вами не виделись. Как у вас дела? Если хочется что-то обсудить до следующего визита, можно написать здесь.",
+    ),
 )
 
 
@@ -85,23 +90,24 @@ def draft_for(patient, facts: rules.Facts):
     name = patient["given_name"] or ""
     if candidate and candidate.kind == "general":
         if patient["frequency"] == 1:
-            selected = invitation(name)
+            selected = invitation(name, key=patient.get("id"))
             selected["reason"] = "Повторный визит после первого приёма"
             return MessageDraft(
                 template_id="lapsed-first-visit-blocks", version=INVITATION_TEMPLATE_VERSION, **selected,
             ), None
+        body = REPEAT_VISIT.select(patient.get("id"))
         greeting_block, salutation = greeting(name)
         return MessageDraft(
             template_id=REPEAT_VISIT.id, version=REPEAT_VISIT.version,
-            text="\n\n".join((salutation, REPEAT_VISIT.text, SIGNATURE.text)),
-            blocks=[block.reference for block in (greeting_block, REPEAT_VISIT, SIGNATURE)],
+            text="\n\n".join((salutation, body.text, SIGNATURE.text)),
+            blocks=[block.reference for block in (greeting_block, body, SIGNATURE)],
             reason="Следующий визит после длительного перерыва",
         ), None
     if candidate is None and facts.last_visit is None:
         return None, "Обновите срез, чтобы подготовить текст по актуальной истории визитов."
     kind = candidate.kind if candidate else "general"
     rule = rules.RULES[kind]
-    rendered = rules.render(kind, name, planned=kind in facts.plans, past_plan=candidate is not None and candidate.due_date < facts.today)
+    rendered = rules.render(kind, name, key=patient.get("id"), planned=kind in facts.plans, past_plan=candidate is not None and candidate.due_date < facts.today)
     return MessageDraft(
         template_id=rule.id, version=rule.version, text=rendered["text"],
         blocks=[f"{block['id']}@{block['version']}" for block in rendered["blocks"]],
@@ -121,7 +127,7 @@ async def patient_tools(
     people = await rows(
         connection,
         f"""
-        SELECT p.given_name, f.frequency
+        SELECT p.id, p.given_name, f.frequency
         FROM {schema}.mart_patient_features f
         JOIN patients p ON p.id = f.patient_id
         WHERE f.patient_id = :patient
