@@ -156,7 +156,7 @@ test('импорт XLS, кампания, события сообщения и �
     await page.getByRole('link', { name: 'Тестовый Пациент', exact: true }).click()
     await page.getByRole('button', { name: 'Рассчитать по данным пациента' }).click()
     await expect(page.getByText(/Вероятность возврата за 90 дней/)).toBeVisible()
-    await expect(page.getByText(/greeting-name@1/)).toBeVisible()
+    await expect(page.getByText('Повторный визит после первого приёма', { exact: true })).toBeVisible()
     reviewedText = (await page.locator('.message-text').innerText()).trim()
   }
 
