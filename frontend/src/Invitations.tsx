@@ -17,7 +17,6 @@ const statuses = {
   unknown: 'Статус неизвестен',
   stopped: 'Остановлено',
 }
-const consents = { granted: 'Действует', revoked: 'Отозвано', missing: 'Нет записи' }
 const bookings = {
   unknown: 'Сведения о записи неизвестны',
   no_match: 'Подходящей подтверждённой записи нет',
@@ -129,8 +128,6 @@ function InvitationReview({ id, archive, reload, production }: { id: string; arc
               <div><dt>Дата визита или назначения</dt><dd>{date(task.reason.fact_date)}</dd></div>
               <div><dt>Приглашение с</dt><dd>{date(task.reason.due_date)}</dd></div>
               <div><dt>Источник данных</dt><dd>{task.reason.source}</dd></div>
-              <div><dt>{task.status === 'pending' ? 'Согласие на связь' : 'Согласие в черновике'}</dt>
-                <dd>{consents[task.consent]}</dd></div>
               <div><dt>Запись пациента</dt><dd>{bookings[task.booking_status]}</dd></div>
             </dl>
             {task.alternatives.length > 0 && <details>

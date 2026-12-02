@@ -11,10 +11,15 @@ from starlette.concurrency import run_in_threadpool
 from app.analytics.api import Connection, published_snapshot, rows
 from app.analytics.refresh import snapshot_schema
 from app.core.auth import Role, production_enabled, require_role
-from app.messaging.blocks import INVITATION_TEMPLATE_VERSION, invitation
-from app.messaging.service import MIN_RECENCY_DAYS
+from app.invitations import rules
+from app.invitations.service import current_facts
+from app.messaging.blocks import INVITATION_TEMPLATE_VERSION, SIGNATURE, Block, greeting, invitation
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_role(Role.operator))])
+REPEAT_VISIT = Block(
+    "repeat-visit-follow-up",
+    "Если хотите запланировать следующий визит в клинику, поможем подобрать удобное время.",
+)
 
 
 class ReturnPrediction(BaseModel):
@@ -72,16 +77,35 @@ def predict(history, cutoff, location=None):
     )
 
 
-def draft_for(patient):
-    if patient["granted"] is not True:
-        return None, "Требуется действующее согласие на связь."
-    if patient["frequency"] != 1 or patient["recency_days"] < MIN_RECENCY_DAYS:
-        return None, "В опубликованном срезе повод для приглашения не подтверждён."
-    if not patient["occasion_current"]:
-        return None, "Текущая история визитов больше не соответствует поводу приглашения."
-    selected = invitation(patient.get("given_name") or "")
+def draft_for(patient, facts: rules.Facts):
+    candidate = next(
+        (item for item in rules.due_candidates(facts) if item.kind not in facts.booked_kinds),
+        None,
+    )
+    name = patient["given_name"] or ""
+    if candidate and candidate.kind == "general":
+        if patient["frequency"] == 1:
+            selected = invitation(name)
+            selected["reason"] = "Повторный визит после первого приёма"
+            return MessageDraft(
+                template_id="lapsed-first-visit-blocks", version=INVITATION_TEMPLATE_VERSION, **selected,
+            ), None
+        greeting_block, salutation = greeting(name)
+        return MessageDraft(
+            template_id=REPEAT_VISIT.id, version=REPEAT_VISIT.version,
+            text="\n\n".join((salutation, REPEAT_VISIT.text, SIGNATURE.text)),
+            blocks=[block.reference for block in (greeting_block, REPEAT_VISIT, SIGNATURE)],
+            reason="Следующий визит после длительного перерыва",
+        ), None
+    if candidate is None and facts.last_visit is None:
+        return None, "Обновите срез, чтобы подготовить текст по актуальной истории визитов."
+    kind = candidate.kind if candidate else "general"
+    rule = rules.RULES[kind]
+    rendered = rules.render(kind, name, planned=kind in facts.plans)
     return MessageDraft(
-        template_id="lapsed-first-visit-blocks", version=INVITATION_TEMPLATE_VERSION, **selected,
+        template_id=rule.id, version=rule.version, text=rendered["text"],
+        blocks=[f"{block['id']}@{block['version']}" for block in rendered["blocks"]],
+        reason=rule.label if candidate else "Уточнить, остались ли вопросы после визита",
     ), None
 
 
@@ -97,17 +121,12 @@ async def patient_tools(
     people = await rows(
         connection,
         f"""
-        SELECT p.given_name, f.frequency, f.recency_days, c.granted,
-               (SELECT count(*) = 1 AND max(visit_date) <=
-                   (statement_timestamp() AT TIME ZONE 'Europe/Moscow')::date - CAST(:days AS integer)
-                FROM visits WHERE patient_id = f.patient_id) AS occasion_current
+        SELECT p.given_name, f.frequency
         FROM {schema}.mart_patient_features f
         JOIN patients p ON p.id = f.patient_id
-        LEFT JOIN messaging_consents c ON c.patient_id = f.patient_id
         WHERE f.patient_id = :patient
         """,
         patient=patient_id,
-        days=MIN_RECENCY_DAYS,
     )
     if not people:
         raise HTTPException(404, "Пациент отсутствует в опубликованном срезе")
@@ -140,5 +159,6 @@ async def patient_tools(
         )
         history = [[item["visit_date"].isoformat(), item["revenue"]] for item in visits]
     prediction = await run_in_threadpool(predict, history, snapshot.as_of_date, location)
-    draft, reason = draft_for(people[0])
+    facts, _ = await current_facts(connection, patient_id)
+    draft, reason = draft_for(people[0], facts)
     return PatientTools(prediction=prediction, draft=draft, draft_reason=reason)

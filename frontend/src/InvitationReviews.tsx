@@ -119,7 +119,6 @@ function ReviewDetail({ item, heading, canSubmit, busy, setBusy, refresh, back, 
     <dl className="review-facts">
       <div><dt>Последний визит</dt><dd>{date(item.last_visit_date)}</dd></div>
       <div><dt>Приглашение с</dt><dd>{date(item.eligible_on)}</dd></div>
-      <div><dt>Согласие на связь</dt><dd>{item.consent_granted ? 'Действует' : 'Требуется'}</dd></div>
     </dl>
     {item.draft && <section className="review-letter" aria-labelledby="review-text-heading">
       <h4 id="review-text-heading">Текст приглашения</h4>
