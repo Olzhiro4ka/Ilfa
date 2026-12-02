@@ -1,0 +1,11 @@
+id: lapsed-first-visit
+version: 3
+allowed_slots:
+  - greeting
+  - clinic
+text: |-
+  {greeting}
+
+  Вы были у нас на первом приёме. Хотите записаться ещё раз или задать вопрос? Напишите нам, и мы поможем.
+
+  {clinic}

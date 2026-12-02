@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 OCCASION = "LAPSED_AFTER_FIRST_VISIT"
-INVITATION_TEMPLATE_VERSION = 2
+INVITATION_TEMPLATE_VERSION = 3
 
 
 @dataclass(frozen=True)
@@ -22,12 +22,7 @@ NAMED_GREETING = Block("greeting-name", "Здравствуйте, {name}!")
 SIGNATURE = Block("clinic-signature", "Команда клиники «Ильфа»", version=2)
 FIRST_VISIT = Block(
     "first-visit-follow-up",
-    "Если после вашего визита остались вопросы или нужна помощь с записью, мы на связи.",
-)
-CONTACT = Block(
-    "invitation-contact",
-    "Если вам удобно, поможем подобрать время.",
-    version=2,
+    "Удалось ли всё уточнить на первом приёме? Если остались вопросы, напишите нам.", 2,
 )
 
 

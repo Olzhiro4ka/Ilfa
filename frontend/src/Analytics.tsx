@@ -188,7 +188,6 @@ export function ClinicalTools({ id, showDraft = true }: { id: string; showDraft?
   const [busy, setBusy] = useState(false)
 
   return <section>
-    {showDraft && <h3>Прогноз и черновик приглашения</h3>}
     <button disabled={busy} onClick={async () => {
       setBusy(true)
       setResult(undefined)
@@ -198,18 +197,20 @@ export function ClinicalTools({ id, showDraft = true }: { id: string; showDraft?
           params: { patient_id: id },
         }))
       } catch (failure) { setError(failure) } finally { setBusy(false) }
-    }}>{busy ? 'Расчёт…' : 'Рассчитать по данным пациента'}</button>
+    }}>{busy ? 'Загрузка…' : showDraft ? 'Подготовить сообщение' : 'Посмотреть прогноз'}</button>
     <Problem error={error}/>
     {result && <div aria-live="polite">
+      {showDraft && (result.draft ? <>
+        <p><strong>Повод</strong> · <span>{result.draft.reason}</span></p>
+        <div className="message-preview">
+          <strong>Сообщение пациенту</strong>
+          <p className="message-text">{result.draft.text}</p>
+        </div>
+      </> : <p>{result.draft_reason}</p>)}
       {result.prediction ? <>
         <p>Вероятность возврата за 90 дней · {number.format(result.prediction.probability * 100)}%</p>
         <p className="muted">Срез от {date(result.prediction.as_of_date)} · Модель {result.prediction.algorithm} · {result.prediction.version} · Обучена {time(result.prediction.trained_at)}</p>
-      </> : <p>Модель прогноза пока недоступна.</p>}
-      {showDraft && (result.draft ? <div className="message-preview">
-        <strong>Черновик приглашения</strong>
-        <p className="message-text">{result.draft.text}</p>
-        <p>{result.draft.reason}</p>
-      </div> : <p>{result.draft_reason}</p>)}
+      </> : !showDraft && <p>Прогноз пока недоступен.</p>}
     </div>}
   </section>
 }

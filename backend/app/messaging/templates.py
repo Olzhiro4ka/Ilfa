@@ -4,7 +4,7 @@ from string import Formatter
 import yaml
 
 SLOTS = {"clinic": "стоматологическая клиника «Ильфа»", "greeting": "Здравствуйте!"}
-TEMPLATE_PATH = Path(__file__).with_name("templates") / "lapsed-first-visit.v2.yaml"
+TEMPLATE_PATH = Path(__file__).with_name("templates") / "lapsed-first-visit.v3.yaml"
 
 
 def render(template: dict, given_name: str = "") -> str:

@@ -149,6 +149,7 @@ def snapshot(patient, candidates: list[rules.Candidate], facts: rules.Facts,
         "occasion_keys": [candidate.key for candidate in candidates],
         **rules.render(
             candidates[0].kind, patient["given_name"], planned=candidates[0].kind in facts.plans,
+            past_plan=candidates[0].due_date < facts.today,
         ),
     }
 
