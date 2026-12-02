@@ -38,6 +38,8 @@ async def published_cutoff(connection):
 
 async def facts_for(connection: AsyncConnection, patient_id: UUID, today: date,
                     *, ignore_message_id: UUID | None = None, version: UUID | None = None):
+    from app.messaging.invitations import LEGACY_APPROVED_VISITS
+
     schema = snapshot_schema(version) if version else None
     visits = f"{schema}.stg_visits" if schema else "visits"
     services = f"{schema}.stg_visit_services" if schema else "visit_services"
@@ -63,6 +65,9 @@ async def facts_for(connection: AsyncConnection, patient_id: UUID, today: date,
                 FROM invitation_reviews r JOIN messages m ON r.id = m.invitation_id
                 JOIN demo_submissions s ON s.message_id = m.id
                 WHERE r.patient_id = :id AND m.id IS DISTINCT FROM CAST(:ignore AS uuid)
+                UNION ALL
+                SELECT legacy.occasion FROM ({LEGACY_APPROVED_VISITS}) legacy
+                WHERE legacy.patient_id = :id
             ) AS consumed
         FROM patients p
         LEFT JOIN messaging_consents c ON c.patient_id = p.id

@@ -318,7 +318,7 @@ export function Patients({ patient, fromInvitations }: { patient: string; fromIn
   }), [segment, offset, search])
   const value = useResource(load, poll)
   if (patient) return <>
-    <a className="button patient-back" href={fromInvitations ? '#overview?invitations=a05' : '#patients'}>
+    <a className="button patient-back" href={fromInvitations ? '#overview' : '#patients'}>
       <span aria-hidden="true">←&nbsp;</span>{fromInvitations ? 'Назад к приглашениям' : 'Назад к списку пациентов'}
     </a>
     <PatientHistory key={patient} id={patient}/>

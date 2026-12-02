@@ -62,5 +62,5 @@ test('поиск, переход в карточку и возврат к спи
 
   await page.goto(`/#patients?patient=${id}&invitations=a05`)
   await page.getByRole('link', { name: 'Назад к приглашениям' }).click()
-  await expect(page).toHaveURL(/#overview\?invitations=a05$/)
+  await expect(page).toHaveURL(/#overview$/)
 })
