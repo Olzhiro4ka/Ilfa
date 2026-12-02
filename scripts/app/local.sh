@@ -39,22 +39,34 @@ initialize() {
   mkdir -p "$ILFA_APP_BOOTSTRAP" "$ILFA_APP_MODELS"
   chmod 700 "$ILFA_APP_BOOTSTRAP" "$ILFA_APP_MODELS"
   if [ ! -f "$state/app.env" ]; then
+    port=${ILFA_APP_INITIAL_PORT:-8180}
+    case "$port" in
+      ''|0*|*[!0-9]*) echo "Укажите числовой порт ILFA_APP_INITIAL_PORT от 1 до 65535" >&2; exit 64 ;;
+    esac
+    if [ "${#port}" -gt 5 ] || [ "$port" -gt 65535 ]; then
+      echo "Укажите порт ILFA_APP_INITIAL_PORT от 1 до 65535" >&2
+      exit 64
+    fi
     pending=$(mktemp -d "$state/.init.XXXXXX")
     trap 'rm -f "$pending/settings"; rmdir "$pending"' EXIT
     sh infra/bootstrap/local-env.sh "$pending/settings"
-    sed 's|^ILFA_PUBLIC_ORIGIN=.*|ILFA_PUBLIC_ORIGIN=http://localhost:8180|' "$pending/settings" > "$pending/app.env"
+    sed "s|^ILFA_PUBLIC_ORIGIN=.*|ILFA_PUBLIC_ORIGIN=http://localhost:$port|" "$pending/settings" > "$pending/app.env"
     mv "$pending/app.env" "$pending/settings"
-    printf '%s\n' 'ILFA_HTTP_PORT=8180' 'ILFA_BACKEND_IMAGE=ilfa-app-backend:local' \
+    printf '%s\n' "ILFA_HTTP_PORT=$port" 'ILFA_BACKEND_IMAGE=ilfa-app-backend:local' \
       'ILFA_FRONTEND_IMAGE=ilfa-app-frontend:local' >> "$pending/settings"
     if ! ln "$pending/settings" "$state/app.env"; then
       test -f "$state/app.env"
     fi
   fi
 }
+app_origin() {
+  awk -F= '$1 == "ILFA_PUBLIC_ORIGIN" {print substr($0, index($0, "=") + 1)}' "$state/app.env"
+}
+
 start() {
   initialize
   compose up -d --build --wait --wait-timeout 240
-  origin=$(awk -F= '$1 == "ILFA_PUBLIC_ORIGIN" { print $2 }' "$state/app.env")
+  origin=$(app_origin)
   curl --fail --silent --show-error --retry 8 --retry-all-errors --max-time 5 \
     --output /dev/null "$origin/api/v1/session/mode"
   printf '%s\n' "$origin"
@@ -122,7 +134,14 @@ COMMIT;
 SQL
     echo "Копия восстановлена. Проверьте адрес в app.env и запустите app-start."
     ;;
-  status) if [ -f "$state/app.env" ]; then compose ps -a; else echo "Рабочий кабинет не настроен"; fi ;;
+  status)
+    if [ -f "$state/app.env" ]; then
+      compose ps -a
+      printf 'Рабочий кабинет %s — %s\n' "$project" "$(app_origin)"
+    else
+      echo "Рабочий кабинет не настроен"
+    fi
+    ;;
   stop) if [ -f "$state/app.env" ]; then compose stop; fi ;;
   toggle)
     if [ -f "$state/app.env" ] && [ -n "$(compose ps --status running -q frontend)" ]; then

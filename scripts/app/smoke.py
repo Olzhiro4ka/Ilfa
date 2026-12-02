@@ -2,6 +2,7 @@
 
 import json
 import os
+import socket
 import subprocess
 import tempfile
 import time
@@ -18,15 +19,16 @@ API = "/api/v1"
 
 
 class Cabinet:
-    def __init__(self):
+    def __init__(self, origin):
+        self.origin = origin
         self.opener = build_opener(HTTPCookieProcessor(CookieJar()))
 
     def call(self, path, method="GET", body=None, status=200, content_type="application/json"):
         if body is not None and not isinstance(body, bytes):
             body = json.dumps(body).encode()
         request = Request(
-            "http://localhost:8180" + API + path, method=method, data=body,
-            headers={"Origin": "http://localhost:8180", "Content-Type": content_type},
+            self.origin + API + path, method=method, data=body,
+            headers={"Origin": self.origin, "Content-Type": content_type},
         )
         try:
             with self.opener.open(request, timeout=40) as response:
@@ -86,10 +88,11 @@ def upload(operator):
 
 def scenario(root, env, restored):
     compose(env, "start")
+    origin = f"http://localhost:{env['ILFA_APP_INITIAL_PORT']}"
     state = Path(env["ILFA_APP_STATE"])
     secret_file = state / "bootstrap/admin-password"
     assert secret_file.stat().st_mode & 0o777 == 0o600
-    admin, operator, viewer = Cabinet(), Cabinet(), Cabinet()
+    admin, operator, viewer = Cabinet(origin), Cabinet(origin), Cabinet(origin)
     password = "Synthetic-only-" + uuid4().hex
     admin.setup("admin", secret_file.read_text().strip(), password)
     assert not secret_file.exists()
@@ -142,7 +145,7 @@ def scenario(root, env, restored):
     assert (backup / "manifest.json").is_file()
     compose(restored, "restore", str(backup))
     compose(restored, "start")
-    admin = Cabinet()
+    admin = Cabinet(origin)
     admin.login("admin", password)
     assert admin.call(f"/imports/{batch}")["imported"] == 1
     after = admin.call(f"/staff-audit?entity={batch}")
@@ -161,7 +164,15 @@ def main():
     suffix = uuid4().hex[:10]
     with tempfile.TemporaryDirectory(prefix="ilfa-a11-") as folder:
         root = Path(folder)
-        env = dict(os.environ, ILFA_APP_STATE=str(root / "source"), ILFA_APP_PROJECT=f"ilfa-app-ci-{suffix}")
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+        env = dict(
+            os.environ,
+            ILFA_APP_INITIAL_PORT=str(port),
+            ILFA_APP_STATE=str(root / "source"),
+            ILFA_APP_PROJECT=f"ilfa-app-ci-{suffix}",
+        )
         restored = dict(env, ILFA_APP_STATE=str(root / "restored"),
                         ILFA_APP_PROJECT=f"ilfa-app-ci-restore-{suffix}")
         try:
