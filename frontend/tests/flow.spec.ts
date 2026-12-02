@@ -154,7 +154,7 @@ test('импорт XLS, кампания, события сообщения и �
   if (live && process.env.ILFA_E2E_CLINICAL === '1') {
     await page.getByRole('link', { name: 'Пациенты и сегменты', exact: true }).click()
     await page.getByRole('link', { name: 'Тестовый Пациент', exact: true }).click()
-    await page.getByRole('button', { name: 'Рассчитать по данным пациента' }).click()
+    await page.getByRole('button', { name: 'Подготовить сообщение' }).click()
     await expect(page.getByText(/Вероятность возврата за 90 дней/)).toBeVisible()
     await expect(page.getByText('Повторный визит после первого приёма', { exact: true })).toBeVisible()
     reviewedText = (await page.locator('.message-text').innerText()).trim()

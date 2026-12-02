@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Literal
 
-from app.messaging.blocks import CONTACT, SIGNATURE, Block, greeting
+from app.messaging.blocks import SIGNATURE, Block, greeting
 
 Kind = Literal["control", "maintenance", "exam", "hygiene", "general"]
 DEMO_HYGIENE_SERVICE = "Профессиональная гигиена полости рта"
@@ -32,28 +32,36 @@ class Rule:
 RULES: dict[Kind, Rule] = {
     "control": Rule(
         "assigned-control", "Контроль по назначению",
-        Block("assigned-control-invite", "Напоминаем о контрольном визите, который рекомендовал ваш врач.", 2),
+        Block("assigned-control-invite", "Врач рекомендовал вам контрольный визит. Подобрать время для записи?", 3),
     ),
     "maintenance": Rule(
         "assigned-maintenance", "Поддерживающий визит",
-        Block("assigned-maintenance-invite", "Напоминаем о поддерживающем визите по вашему плану.", 2),
+        Block("assigned-maintenance-invite", "По вашему плану пора записаться на поддерживающий приём. В какой день вам удобнее прийти?", 3),
     ),
     "exam": Rule(
         "assigned-exam", "Плановый осмотр",
-        Block("assigned-exam-invite", "По вашему плану на это время намечен осмотр.", 2),
+        Block("assigned-exam-invite", "По вашему плану подошло время осмотра. Хотите выбрать день?", 3),
     ),
     "hygiene": Rule(
         "hygiene", "Профгигиена",
-        Block("hygiene-invite", "Если хотите запланировать следующий визит на профгигиену, мы поможем.", 2),
+        Block("hygiene-invite", "Вы были у нас на профессиональной чистке. Хотите записаться снова?", 3),
     ),
     "general": Rule(
         "last-visit", "Общий контакт по последнему визиту",
-        Block("last-visit-invite", "Если у вас остались вопросы после визита, мы на связи.", 2),
+        Block("last-visit-invite", "Остались ли у вас вопросы после приёма? Можете написать нам сюда.", 3),
     ),
 }
 PLANNED_HYGIENE = Block(
-    "planned-hygiene-invite", "Напоминаем о визите на профгигиену по вашему плану.",
+    "planned-hygiene-invite", "По вашему плану подошло время профессиональной чистки. Подобрать день?", 2,
 )
+
+
+PAST_PLAN = {
+    "control": Block("past-control", "Врач рекомендовал вам прийти на контроль. Вам ещё нужна помощь с записью?"),
+    "maintenance": Block("past-maintenance", "В вашем плане был поддерживающий приём. Хотите подобрать новую дату?"),
+    "exam": Block("past-exam", "Мы планировали пригласить вас на осмотр. Удобно сейчас выбрать день?"),
+    "hygiene": Block("past-hygiene", "По вашему плану мы хотели напомнить о профессиональной чистке. Вам ещё актуальна запись?"),
+}
 
 
 @dataclass(frozen=True)
@@ -139,14 +147,15 @@ def choose(facts: Facts) -> tuple[list[Candidate], str | None]:
     return available, None
 
 
-def render(kind: Kind, given_name="", *, planned=False) -> dict:
+def render(kind: Kind, given_name="", *, planned=False, past_plan=False) -> dict:
     salutation, first_line = greeting(given_name)
-    if kind == "hygiene":
+    if planned and past_plan and kind in PAST_PLAN:
+        body = PAST_PLAN[kind]
+    elif kind == "hygiene":
         body = PLANNED_HYGIENE if planned else RULES[kind].body
     else:
         body = RULES[kind].body
-    details = (body, CONTACT) if planned or kind in ("control", "maintenance", "exam") else (body,)
-    blocks = (salutation, *details, SIGNATURE)
+    blocks = (salutation, body, SIGNATURE)
     return {
         "text": "\n\n".join((first_line, *(block.text for block in blocks[1:]))),
         "blocks": [{"id": block.id, "version": block.version} for block in blocks],

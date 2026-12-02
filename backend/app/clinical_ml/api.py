@@ -18,7 +18,7 @@ from app.messaging.blocks import INVITATION_TEMPLATE_VERSION, SIGNATURE, Block, 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_role(Role.operator))])
 REPEAT_VISIT = Block(
     "repeat-visit-follow-up",
-    "Если хотите запланировать следующий визит в клинику, поможем подобрать удобное время.",
+    "Давно с вами не виделись. Хотите выбрать время для следующего приёма?", 2,
 )
 
 
@@ -101,7 +101,7 @@ def draft_for(patient, facts: rules.Facts):
         return None, "Обновите срез, чтобы подготовить текст по актуальной истории визитов."
     kind = candidate.kind if candidate else "general"
     rule = rules.RULES[kind]
-    rendered = rules.render(kind, name, planned=kind in facts.plans)
+    rendered = rules.render(kind, name, planned=kind in facts.plans, past_plan=candidate is not None and candidate.due_date < facts.today)
     return MessageDraft(
         template_id=rule.id, version=rule.version, text=rendered["text"],
         blocks=[f"{block['id']}@{block['version']}" for block in rendered["blocks"]],
