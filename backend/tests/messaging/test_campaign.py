@@ -453,21 +453,27 @@ def test_invitation_review_sends_only_frozen_recipient_and_supports_retries(inte
     token = second["review_token"]
 
     with monkeypatch.context() as patch:
-        patch.setattr(invitations, "invitation", lambda _: None)
+        patch.setattr(invitations, "invitation", lambda *args, **kwargs: None)
         assert current()["blocked_reason"] == "draft_missing"
         assert ok(approve(token), 409)["code"] == "invitation_draft_missing"
 
     with monkeypatch.context() as patch:
         patch.setattr(
-            invitations, "invitation", lambda _: {**second["draft"], "text": "Обновлённый текст"},
+            invitations, "invitation", lambda *args, **kwargs: {**second["draft"], "text": "Обновлённый текст"},
         )
         assert ok(approve(token), 409)["code"] == "invitation_review_stale"
+
+    unified_queue = "/api/v1/invitations"
+    [pending] = ok(client.get(unified_queue))["items"]
+    assert pending["patient"]["id"] == str(patients[0])
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         accepted, retry = pool.map(lambda _: ok(approve(token), 202), range(2))
     assert retry == accepted
     assert accepted["status"] == "queued" and accepted["is_demo"]
     assert ok(client.get(queue))["total"] == 4
+    assert ok(client.get(unified_queue))["total"] == 0
+    ok(client.post(f"{unified_queue}/{pending['id']}/approve", json={"revision": pending["revision"]}), 409)
     history = f"/api/v1/campaigns/{accepted['campaign_id']}/messages"
     [message] = ok(client.get(history))["items"]
     assert message["id"] == accepted["message_id"]
@@ -495,6 +501,18 @@ def test_invitation_review_sends_only_frozen_recipient_and_supports_retries(inte
     [processed] = ok(client.get(history))["items"]
     assert processed["status"] in {"delivered", "unknown", "failed"}
     assert ok(approve(token), 202) == accepted
+
+    unified_patient = patients[2]
+    ok(client.put(f"/api/v1/patients/{unified_patient}/messaging-consent", json={"granted": True}))
+    legacy_review = next(row for row in ok(client.get(queue))["items"] if row["patient_id"] == str(unified_patient))
+    [pending] = ok(client.get(unified_queue))["items"]
+    assert pending["patient"]["id"] == str(unified_patient)
+    ok(client.post(f"{unified_queue}/{pending['id']}/approve", json={"revision": pending["revision"]}), 202)
+    assert all(row["patient_id"] != str(unified_patient) for row in ok(client.get(queue))["items"])
+    response = client.post(
+        f"{queue}/{unified_patient}/approve-and-send", json={"review_token": legacy_review["review_token"]},
+    )
+    assert ok(response, 409)["code"] == "invitation_review_stale"
 
     second_patient = patients[1]
     ok(client.put(f"/api/v1/patients/{second_patient}/messaging-consent", json={"granted": True}))

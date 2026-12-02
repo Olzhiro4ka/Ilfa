@@ -63,6 +63,7 @@ export function InvitationQueue({ archive, selected }: { archive: boolean; selec
         : <Empty>{archive ? 'Обработанных приглашений пока нет.' : 'Приглашений на проверке пока нет.'}</Empty>}
       <Pages total={data.total} offset={offset} change={setOffset} size={queuePageSize}/>
     </>}</Content>
+    {archive && <p><a href="#messages">Журнал отправок кампаний</a></p>}
   </Panel>
 }
 

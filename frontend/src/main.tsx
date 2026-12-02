@@ -3,7 +3,6 @@ import { createRoot } from 'react-dom/client'
 import { Overview, Patients } from './Analytics'
 import { Imports } from './Imports'
 import { InvitationDetail, InvitationQueue } from './Invitations'
-import { InvitationReviews } from './InvitationReviews'
 import { Campaigns, Messages } from './Messaging'
 import { ModelAdmin, PasswordForm, StaffAdmin, StaffAudit, StaffLogin } from './Production'
 import { Icon } from './Icons'
@@ -103,7 +102,7 @@ function Workspace({ session, changed, theme }: { session: Schema<'StaffSession'
   const message = params.get('message') ?? ''
   const invitationId = params.get('invitation') ?? ''
   const invitationArchive = params.has('invitation_history')
-  const campaignInvitations = params.get('invitations') === 'a05'
+  const fromInvitations = params.get('invitations') === 'a05'
   const [error, setError] = useState<unknown>()
   const [busy, setBusy] = useState(false)
   const heading = useRef<HTMLHeadingElement>(null)
@@ -136,7 +135,7 @@ function Workspace({ session, changed, theme }: { session: Schema<'StaffSession'
     else location.hash = 'messages'
   }
 
-  return <div className={section === 'overview' && !campaignInvitations && !invitationId ? 'layout dashboard' : 'layout'}>
+  return <div className={section === 'overview' && !invitationId ? 'layout dashboard' : 'layout'}>
     <a className="skip" href="#content" onClick={event => { event.preventDefault(); heading.current?.focus() }}>К содержимому</a>
     <aside className="sidebar" data-menu-open={menuOpen}>
       <a className="brand-link" href="#overview"><Brand/></a>
@@ -171,34 +170,29 @@ function Workspace({ session, changed, theme }: { session: Schema<'StaffSession'
       <header className="page-heading"><h1 ref={heading} tabIndex={-1}>{pageTitle}</h1>
         <div className="page-tools">{session.local_demo && <span className="demo">Демо-режим</span>}{theme}</div>
       </header>
-      {section === 'overview' && (campaignInvitations
-        ? <>
-          <p><a href="#overview">К обзору</a></p>
-          <InvitationReviews canEdit={canEdit} production={session.production}/>
-        </>
-        : invitationId && !canEdit
-          ? <Panel title="Доступ к приглашениям">
-            <p>Проверка приглашений доступна сотрудникам с правом отправки.</p>
-            <a href="#overview">К обзору</a>
-          </Panel>
-          : <>
-            {canEdit && <div className="invitation-workspace" data-detail={Boolean(invitationId)}>
-              <div className="invitation-queue">
-                <InvitationQueue key={String(invitationArchive)} archive={invitationArchive} selected={invitationId}/>
-              </div>
-              {invitationId && <InvitationDetail key={invitationId} id={invitationId} archive={invitationArchive} production={session.production}/>}
-            </div>}
-            {!invitationId && <>
-              {canEdit && <div className="overview-links"><a href="#overview?invitations=a05">Индивидуальные приглашения A05</a>
-                <a href="#clinic-analytics" onClick={event => {
-                  event.preventDefault()
-                  document.getElementById('clinic-analytics')?.focus()
-                }}>К показателям клиники</a></div>}
-              <Overview employeeId={session.employee_id} canEdit={canEdit}/>
-            </>}
-          </>)}
+      {section === 'overview' && (invitationId && !canEdit
+        ? <Panel title="Доступ к приглашениям">
+          <p>Проверка приглашений доступна сотрудникам с правом отправки.</p>
+          <a href="#overview">К обзору</a>
+        </Panel>
+        : <>
+          {canEdit && <div className="invitation-workspace" data-detail={Boolean(invitationId)}>
+            <div className="invitation-queue">
+              <InvitationQueue key={String(invitationArchive)} archive={invitationArchive} selected={invitationId}/>
+            </div>
+            {invitationId && <InvitationDetail key={invitationId} id={invitationId} archive={invitationArchive} production={session.production}/>}
+          </div>}
+          {!invitationId && <>
+            {canEdit && <div className="overview-links">
+              <a href="#clinic-analytics" onClick={event => {
+                event.preventDefault()
+                document.getElementById('clinic-analytics')?.focus()
+              }}>К показателям клиники</a></div>}
+            <Overview employeeId={session.employee_id} canEdit={canEdit}/>
+          </>}
+        </>)}
       {section === 'imports' && <Imports canEdit={canEdit} canAudit={canAdmin}/>}
-      {section === 'patients' && (canEdit ? <Patients patient={patient} fromInvitations={campaignInvitations}/> : <Panel title="Доступ к карточкам">
+      {section === 'patients' && (canEdit ? <Patients patient={patient} fromInvitations={fromInvitations}/> : <Panel title="Доступ к карточкам">
         <p>Карточки и поиск по пациентам доступны сотрудникам. На обзоре доступны сводные данные о сегментах.</p>
         <a href="#overview">Перейти к обзору</a>
       </Panel>)}

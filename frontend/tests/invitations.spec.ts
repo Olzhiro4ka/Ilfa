@@ -77,8 +77,9 @@ test('очередь, прямая ссылка, конфликт версии �
   })
 
   await page.setViewportSize({ width: 390, height: 850 })
-  await page.goto('/#overview')
+  await page.goto('/#overview?invitations=a05')
   await expect(page.getByText('Ожидают проверки · 11')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Индивидуальные приглашения A05' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Далее', exact: true }).click()
   await expect(page.getByText('11–11 из 11')).toBeVisible()
   await page.getByRole('link', { name: 'Учебный пациент 11', exact: true }).click()
@@ -121,6 +122,7 @@ test('очередь, прямая ссылка, конфликт версии �
   await page.getByRole('link', { name: 'К очереди приглашений' }).click()
   await expect(page.getByText('Ожидают проверки · 10')).toBeVisible()
   await page.getByRole('link', { name: 'История приглашений' }).click()
+  await expect(page.getByRole('link', { name: 'Журнал отправок кампаний' })).toHaveAttribute('href', '#messages')
   await expect(page.getByRole('link', { name: 'Учебный пациент 11' })).toBeVisible()
   await page.goto(directLink)
   await expect(page.getByText('Доставлено', { exact: true }).first()).toBeVisible()
