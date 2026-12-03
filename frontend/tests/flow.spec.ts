@@ -69,8 +69,11 @@ async function installFixtureApi(page: Page) {
     if (path === `campaigns/${campaignId}`) return reply(campaign)
     if (campaign && path === `campaigns/${campaignId}/preview`) return reply({
       ...demo, version: batchId, as_of_date: '2026-11-24', template,
-      review_token: 'a'.repeat(64), assignments: { treatment: 1, control: 0, excluded: 0 },
-      reason_counts: {}, examples: [],
+      review_token: 'a'.repeat(64), assignments: { treatment: 2, control: 0, excluded: 0 },
+      reason_counts: {}, examples: [
+        { patient_id: patientId, assignment: 'treatment', reason_code: 'LAPSED_AFTER_FIRST_VISIT', text: 'Здравствуйте, Анна!' },
+        { patient_id: batchId, assignment: 'treatment', reason_code: 'LAPSED_AFTER_FIRST_VISIT', text: 'Здравствуйте, Ирина!' },
+      ],
     } satisfies Schema<'Preview'>)
     if (path === `campaigns/${campaignId}/demo-test`) return reply({ ...demo, status: 'accepted', template })
     if (campaign && path === `campaigns/${campaignId}/approve`) {
@@ -166,7 +169,7 @@ test('импорт XLS, кампания, события сообщения и �
     await campaignRow.press('Enter')
   }
   await page.getByRole('button', { name: 'Рассчитать аудиторию и показать текст' }).click()
-  await expect(page.getByText('Получат сообщение', { exact: true }).locator('..')).toContainText('1')
+  await expect(page.getByText('Получат сообщение', { exact: true }).locator('..')).toContainText(live ? '1' : '2')
   await page.getByRole('button', { name: 'Проверить на тестовом получателе' }).click()
   await expect(page.getByRole('status').filter({ hasText: 'Тестовый результат' })).toContainText('Принято провайдером')
   const approve = page.getByRole('button', { name: 'Подтвердить аудиторию и текст' })
@@ -186,7 +189,29 @@ test('импорт XLS, кампания, события сообщения и �
     expect(rejected).toEqual({ status: 409, total: 0 })
   }
   await page.getByRole('checkbox', { name: 'Состав аудитории и текст проверены' }).check()
-  await approve.click()
+  if (live) {
+    await approve.click()
+  } else {
+    await page.getByText('Тексты для получателей', { exact: true }).click()
+    const editor = page.getByRole('textbox', { name: 'Текст сообщения' })
+    const search = page.getByRole('searchbox')
+    await expect(editor).toHaveValue('Здравствуйте, Анна!')
+    await editor.fill(' ')
+    await expect(approve).toBeDisabled()
+    await editor.fill('Анна, спасибо за визит!')
+    await page.getByRole('button', { name: 'Далее', exact: true }).click()
+    await expect(editor).toHaveValue('Здравствуйте, Ирина!')
+    await page.getByRole('button', { name: 'Назад', exact: true }).click()
+    await expect(editor).toHaveValue('Анна, спасибо за визит!')
+    await search.fill('нет совпадений')
+    await expect(page.getByText('Получатели не найдены.')).toBeVisible()
+    await search.fill('анна')
+    await expect(editor).toHaveValue('Анна, спасибо за визит!')
+    await page.getByRole('checkbox', { name: 'Состав аудитории и текст проверены' }).check()
+    const request = page.waitForRequest(req => req.url().endsWith('/approve') && req.method() === 'POST')
+    await approve.click()
+    expect((await request).postDataJSON().recipient_edits).toEqual({ [patientId]: 'Анна, спасибо за визит!' })
+  }
   await page.getByRole('button', { name: 'Запустить деморассылку' }).click()
   await expect(page.getByRole('heading', { name: 'История отправок' })).toBeVisible()
   await expect(page.getByText('Демо-режим', { exact: true })).toBeVisible()

@@ -198,11 +198,27 @@ def test_campaign_lifecycle(integration, monkeypatch):
     stale = client.post(path + "/approve", json={"review_token": preview["review_token"]})
     assert stale.status_code == 409
     preview = ok(client.post(path + "/preview"))
-    approved = ok(client.post(path + "/approve", json={"review_token": preview["review_token"]}))
+    reviewed_texts = {row["patient_id"]: row["text"] for row in preview["examples"] if row["assignment"] == "treatment"}
+    recipient_id, second_id, _ = reviewed_texts
+    edited_text = "Здравствуйте! Спасибо, что были у нас на приёме."
+    edits = {recipient_id: edited_text, second_id: edited_text}
+    approval = {"review_token": preview["review_token"], "recipient_edits": edits}
+    assert client.post(path + "/approve", json={
+        **approval, "recipient_edits": {str(uuid4()): edited_text},
+    }).status_code == 422
+    assert client.post(path + "/approve", json={
+        **approval, "recipient_edits": {recipient_id: " "},
+    }).status_code == 422
+    approved = ok(client.post(path + "/approve", json=approval))
+    assert client.post(path + "/approve", json=approval).status_code == 200
+    assert client.post(path + "/approve", json={
+        **approval, "recipient_edits": {recipient_id: "Другая правка"},
+    }).status_code == 409
+    frozen = ok(client.post(path + "/preview"))
+    reviewed_texts.update(edits)
+    assert {row["patient_id"]: row["text"] for row in frozen["examples"] if row["assignment"] == "treatment"} == reviewed_texts
     assert approved["approved_by"] == "operator-demo" and approved["approved_at"]
     assert approved["template"] == preview["template"]
-    reviewed_texts = {row["patient_id"]: row["text"] for row in preview["examples"]
-                      if row["assignment"] == "treatment"}
     assert len(reviewed_texts) == 3
 
     from app.messaging import service
@@ -222,7 +238,16 @@ def test_campaign_lifecycle(integration, monkeypatch):
             await add_visit(connection, UUID(outdated_recipient["patient_id"]), TODAY - timedelta(days=1), "recent")
 
     asyncio.run(update_history())
-    assert ok(client.post(path + "/preview")) == {**preview, "review_token": None}
+    assert ok(client.post(path + "/preview")) == frozen
+
+    submitted = {}
+    submit = DemoProvider.submit
+
+    async def capture_text(self, connection, message_id, text):
+        submitted[message_id] = text
+        return await submit(self, connection, message_id, text)
+
+    monkeypatch.setattr(DemoProvider, "submit", capture_text)
 
     async def drain():
         async with db.connect() as connection:
@@ -293,6 +318,10 @@ def test_campaign_lifecycle(integration, monkeypatch):
     statuses = {UUID(row["id"]).int: row for row in ok(client.get(path + "/messages"))["items"]}
     assert statuses[102]["status"] == "unknown"
     assert statuses[104]["status"] == "delivered"
+    assert any(
+        submitted[UUID(row["id"])] == edited_text
+        for row in listed if row["patient_id"] in edits and row["id"] != str(UUID(int=105))
+    )
     assert statuses[105]["skip_reason"] == "OCCASION_OUTDATED"
     assert ok(client.get(path))["status"] == "completed"
 

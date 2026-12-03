@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, ApiError, type Schema } from './api'
 import { employeeName } from './staff'
 import { announceSuccess, Content, Counts, date, Empty, label, money, number, Panel, poll, Problem, Status as StatusBadge, Table, time, useResource } from './ui'
@@ -78,10 +78,12 @@ export function Campaigns({ canEdit, production, showMessages }: { canEdit: bool
 
 type DraftFields = { window_days: number; control_percent: number; expected_revision: number }
 
-function DraftEditor({ data, saved }: { data: Schema<'CampaignView'>; saved: () => void }) {
+function DraftEditor({ data, busy, setBusy, canSave, saved, refresh }: {
+  data: Schema<'CampaignView'>; busy: boolean; setBusy: (value: boolean) => void
+  canSave: () => boolean; saved: () => void; refresh: () => void
+}) {
   const [draft, setDraft] = useState<DraftFields>()
   const [error, setError] = useState<unknown>()
-  const [busy, setBusy] = useState(false)
   const revision = data.revision ?? 1
   const fields = draft ?? { window_days: data.window_days ?? 30, control_percent: data.control_percent ?? 0,
     expected_revision: revision }
@@ -111,7 +113,7 @@ function DraftEditor({ data, saved }: { data: Schema<'CampaignView'>; saved: () 
     <summary>Настройки оценки</summary>
     <form onSubmit={async event => {
       event.preventDefault()
-      if (!draft || conflict || busy) return
+      if (!draft || conflict || busy || !canSave()) return
       setBusy(true)
       setError(undefined)
       try {
@@ -119,18 +121,18 @@ function DraftEditor({ data, saved }: { data: Schema<'CampaignView'>; saved: () 
         setDraft(undefined)
         announceSuccess('Черновик сохранён.')
         saved()
-      } catch (error) { setError(error); saved() } finally { setBusy(false) }
+      } catch (error) { setError(error); refresh() } finally { setBusy(false) }
     }}>
       {conflict && <p className="problem" role="alert">Кампания изменилась. Текущая версия {revision},
         окно {data.window_days} дней, контроль {data.control_percent}%. Ваши значения сохранены в форме.</p>}
       <div className="actions">
-        <label>Сколько дней после запуска считать повторные визиты <input type="number" min="1" max="365" required value={fields.window_days || ''}
+        <label>Сколько дней после запуска считать повторные визиты <input type="number" min="1" max="365" required disabled={busy} value={fields.window_days || ''}
           onChange={event => setDraft({ ...fields, window_days: Number(event.target.value) })}/></label>
-        <label>Контрольная группа, % <input type="number" min="0" max="99" required value={fields.control_percent}
+        <label>Контрольная группа, % <input type="number" min="0" max="99" required disabled={busy} value={fields.control_percent}
           onChange={event => setDraft({ ...fields, control_percent: Number(event.target.value) })}/></label>
         <button disabled={!draft || busy || conflict}>Сохранить черновик</button>
-        {draft && <button type="button" onClick={() => { setDraft(undefined); setError(undefined) }}>Принять актуальную версию</button>}
-        {conflict && data.status === 'draft' && <button type="button" onClick={() => {
+        {draft && <button type="button" disabled={busy} onClick={() => { setDraft(undefined); setError(undefined) }}>Принять актуальную версию</button>}
+        {conflict && data.status === 'draft' && <button type="button" disabled={busy} onClick={() => {
           setDraft({ ...fields, expected_revision: revision }); setError(undefined)
         }}>Применить мои значения к новой версии</button>}
       </div>
@@ -149,34 +151,56 @@ function Campaign({ id, canEdit, changed, showMessages, close }: {
     params: { campaign_id: id }, signal,
   }), [id])
   const campaign = useResource(load, poll)
-  const [preview, setPreview] = useState<Schema<'Preview'>>()
+  const [loadedPreview, setPreview] = useState<Schema<'Preview'>>()
+  const [edits, setEdits] = useState<Record<string, string>>({})
+  const hasEdits = Object.keys(edits).length > 0
+  useEffect(() => {
+    if (!hasEdits) return
+    function leave(event: BeforeUnloadEvent) { event.preventDefault() }
+    function confirmLeave(event: Event) {
+      if (!window.confirm('Правки сообщений ещё не утверждены. Уйти со страницы?')) event.preventDefault()
+    }
+    window.addEventListener('beforeunload', leave)
+    window.addEventListener('ilfa-signout', confirmLeave)
+    return () => {
+      window.removeEventListener('beforeunload', leave)
+      window.removeEventListener('ilfa-signout', confirmLeave)
+    }
+  }, [hasEdits])
   const [confirmed, setConfirmed] = useState(false)
   const [error, setError] = useState<unknown>()
   const [busy, setBusy] = useState(false)
 
   const [test, setTest] = useState<Schema<'DemoTest'>>()
 
+  function discardEdits() {
+    return !hasEdits || window.confirm('После пересчёта правки сообщений будут сброшены. Продолжить?')
+  }
+
   async function action(next: 'preview' | 'approve' | 'start' | 'demo-test' | 'cancel') {
+    if (next === 'preview' && !discardEdits()) return
     setBusy(true)
     setError(undefined)
     try {
       const options = { params: { campaign_id: id } }
       if (next === 'preview') {
-        setPreview(undefined)
+        const result = await api('/api/v1/campaigns/{campaign_id}/preview', 'post', options)
+        setPreview(result)
+        setEdits({})
         setTest(undefined)
         setConfirmed(false)
-        setPreview(await api('/api/v1/campaigns/{campaign_id}/preview', 'post', options))
       } else if (next === 'demo-test') {
         setTest(await api('/api/v1/campaigns/{campaign_id}/demo-test', 'post', options))
       } else {
-        if (next === 'approve' && preview?.review_token) {
+        if (next === 'approve' && loadedPreview?.review_token) {
           await api('/api/v1/campaigns/{campaign_id}/approve', 'post', {
-            ...options, body: { review_token: preview.review_token },
+            ...options, body: { review_token: loadedPreview.review_token, recipient_edits: edits },
           })
         } else if (next === 'approve') return
         else if (next === 'cancel') await api('/api/v1/campaigns/{campaign_id}/cancel', 'post', options)
         else await api('/api/v1/campaigns/{campaign_id}/start', 'post', options)
-        if (next !== 'approve') setPreview(undefined)
+        setPreview(undefined)
+        setEdits({})
         setConfirmed(false)
         campaign.refresh()
         changed()
@@ -185,7 +209,7 @@ function Campaign({ id, canEdit, changed, showMessages, close }: {
           : next === 'cancel' ? 'Кампания остановлена.' : 'Кампания передана на обработку.')
       }
     } catch (failure) {
-      if (next === 'approve') { setPreview(undefined); setConfirmed(false) }
+      if (next === 'approve') setConfirmed(false)
       if (failure instanceof ApiError && failure.status === 409) campaign.refresh()
       setError(failure)
     } finally { setBusy(false) }
@@ -196,6 +220,7 @@ function Campaign({ id, canEdit, changed, showMessages, close }: {
       <button className="link" onClick={close}>К списку кампаний</button>
       <h2 id="campaign-detail" ref={heading} tabIndex={-1}>{scenarioName}</h2>
       <Content value={campaign}>{data => {
+        const preview = data.status === 'draft' || !loadedPreview?.review_token ? loadedPreview : undefined
         const template = preview?.template ?? data.template
         return <>
           <div className="campaign-meta">
@@ -233,28 +258,32 @@ function Campaign({ id, canEdit, changed, showMessages, close }: {
                 {template.blocks && <small className="muted">{template.blocks.join(' · ')}</small>}
                 <small className="muted">{template.blocks ? 'Общий вариант' : `Шаблон v${template.version}`}</small>
               </div> : <p className="muted">После расчёта здесь появится текст сообщения.</p>}
-              {!!preview?.examples.some(example => example.assignment === 'treatment' && example.blocks) && <details>
-                <summary>Тексты для получателей</summary>
-                {preview.examples.filter(example => example.assignment === 'treatment' && example.blocks).map(example =>
-                  <div className="message-preview" key={example.patient_id}>
-                    <p className="message-text">{example.text}</p>
-                    <small className="muted">{example.blocks?.join(' · ')}</small>
-                  </div>
-                )}
-              </details>}
+              {preview && <RecipientMessages key={preview.review_token ?? 'approved'}
+                examples={preview.examples} edits={edits} editable={canEdit && data.status === 'draft'}
+                busy={busy} onEdit={(patientId, value, original) => {
+                  setEdits(current => {
+                    const next = { ...current }
+                    if (value === original) delete next[patientId]
+                    else next[patientId] = value
+                    return next
+                  })
+                  setConfirmed(false)
+                }}/>}
               {canEdit && data.status === 'draft' && preview && <>
                 {data.is_demo && <button disabled={busy} onClick={() => void action('demo-test')}>Проверить на тестовом получателе</button>}
                 {test && <p className="notice" role="status">Тестовый результат · {label(test.status)} · шаблон v{test.template.version}. Получатель синтетический.</p>}
               </>}
             </section>
           </div>
-          {(canEdit || data.status !== 'draft') && <DraftEditor data={data} saved={() => { setPreview(undefined); setTest(undefined); setConfirmed(false); campaign.refresh(); changed() }}/>}
+          {(canEdit || data.status !== 'draft') && <DraftEditor data={data} refresh={campaign.refresh}
+            busy={busy} setBusy={setBusy} canSave={discardEdits}
+            saved={() => { setPreview(undefined); setEdits({}); setTest(undefined); setConfirmed(false); campaign.refresh(); changed() }}/>}
           {canEdit && ['draft', 'approved', 'running'].includes(data.status) && <section className="campaign-launch">
             <h3>Проверка и запуск</h3>
             {data.status === 'draft' && (preview ? <>
               <p>Утверждение зафиксирует {number.format(preview.assignments.treatment ?? 0)} получателей по срезу от {date(preview.as_of_date)} и версию шаблона {preview.template.version}.</p>
               <label className="check"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)}/> Состав аудитории и текст проверены</label>
-              <button className="primary" disabled={busy || !confirmed || !preview.review_token} onClick={() => void action('approve')}>Подтвердить аудиторию и текст</button>
+              <button className="primary" disabled={busy || !confirmed || !preview.review_token || Object.values(edits).some(text => !text.trim())} onClick={() => void action('approve')}>Подтвердить аудиторию и текст</button>
             </> : <p>Рассчитайте аудиторию и проверьте сообщение перед подтверждением.</p>)}
             {data.status === 'approved' && <>
               <p>Аудитория и текст подтверждены.{preview && <> В списке на отправку · {number.format(preview.assignments.treatment ?? 0)}.</>} Пациенты не получат сообщения.</p>
@@ -275,6 +304,46 @@ function Campaign({ id, canEdit, changed, showMessages, close }: {
     </section>
     {campaign.data?.started_at && <Results id={id}/>}
   </>
+}
+
+function RecipientMessages({ examples, edits, editable, busy, onEdit }: {
+  examples: Schema<'AudienceExample'>[]; edits: Record<string, string>; editable: boolean; busy: boolean
+  onEdit: (patientId: string, value: string, original: string) => void
+}) {
+  const [search, setSearch] = useState('')
+  const [index, setIndex] = useState(0)
+  const recipients = useMemo(() => examples.filter(example => example.assignment === 'treatment' && example.text), [examples])
+  const query = search.trim().toLocaleLowerCase('ru')
+  const matches = useMemo(() => recipients.filter(example => example.text?.toLocaleLowerCase('ru').includes(query)), [recipients, query])
+  const selected = matches[index]
+  const original = selected?.text ?? ''
+  const value = selected ? edits[selected.patient_id] ?? original : ''
+
+  if (!recipients.length) return null
+  return <details className="recipient-messages">
+    <summary>Тексты для получателей</summary>
+    <label>Поиск по имени или исходному тексту
+      <input type="search" value={search} onChange={event => { setSearch(event.target.value); setIndex(0) }}/>
+    </label>
+    {selected ? <>
+      <div className="actions">
+        <button disabled={index === 0} onClick={() => setIndex(index - 1)}>Назад</button>
+        <span role="status">{index + 1} из {matches.length}</span>
+        <button disabled={index + 1 === matches.length} onClick={() => setIndex(index + 1)}>Далее</button>
+      </div>
+      {editable ? <div className="message-preview">
+        <label>Текст сообщения
+          <textarea rows={9} maxLength={2000} value={value} disabled={busy} aria-invalid={!value.trim()}
+            onChange={event => onEdit(selected.patient_id, event.target.value, original)}/>
+        </label>
+        {!value.trim() && <p className="problem" role="alert">Введите текст сообщения.</p>}
+        {value !== original && <button disabled={busy} onClick={() => onEdit(selected.patient_id, original, original)}>
+          Вернуть исходный текст
+        </button>}
+      </div> : <div className="message-preview"><p className="message-text">{value}</p></div>}
+    </> : <p role="status">Получатели не найдены.</p>}
+    {editable && <p className="muted">Правки сохранятся при подтверждении аудитории и текста.</p>}
+  </details>
 }
 
 const statuses = ['all', 'queued', 'accepted', 'delivered', 'failed', 'unknown', 'skipped'] as const
